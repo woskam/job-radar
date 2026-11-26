@@ -824,11 +824,11 @@ companies:
   # Semiconductor
   - name: "NXP Semiconductors"
     category: "semiconductor"
-    career_url: "https://nxp.wd3.myworkdayjobs.com/careers"
+    career_url: "https://nxp.myworkdayjobs.com/careers"
     ats: "workday"
-    workday_host: "nxp.wd3.myworkdayjobs.com"
+    workday_host: "nxp.myworkdayjobs.com"
     workday_site: "careers"
-    note: "auto-detected via add_company.py on 2026-09-06; confirmed 760 postings live (this page returns 20 -- Workday's default page size, not the real total), incl. a Nijmegen posting -- global list, relies on downstream location scoring"
+    note: "auto-detected via add_company.py on 2026-09-06; confirmed 760 postings live (this page returns 20 -- Workday's default page size, not the real total), incl. a Nijmegen posting -- global list, relies on downstream location scoring. Moved from nxp.wd3.myworkdayjobs.com (now 422 on search, 500 on the career page) to nxp.myworkdayjobs.com, as linked from nxp.com's careers page, 2026-11-26"
 
   # Pharma
   - name: "GSK Nederland"
