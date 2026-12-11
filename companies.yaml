@@ -467,9 +467,10 @@ companies:
     note: "site blocks automated requests (WAF); check the platform manually"
   - name: "ASN Bank"
     category: "banking"
-    career_url: "https://werkenbij.devolksbank.nl/nl/nl/search-results"
+    career_url: "https://werkenbij.asnbank.nl/nl/nl/search-results"
     ats: "phenom"
-    phenom_base_url: "https://werkenbij.devolksbank.nl/nl/nl"
+    phenom_base_url: "https://werkenbij.asnbank.nl/nl/nl"
+    note: "werkenbij.devolksbank.nl stopped resolving late November 2026 (de Volksbank renamed to ASN Bank); same Phenom site now at werkenbij.asnbank.nl, linked from devolksbank.nl/werken-bij, live-checked 2026-12-11"
   - name: "Van Lanschot Kempen"
     category: "banking"
     career_url: "https://careers.vanlanschotkempen.com/nl-nl/vacatures"
@@ -6223,11 +6224,11 @@ companies:
 
   - name: "Stark"
     category: "ai_ml"
-    career_url: "https://stark.jobs.personio.de"
-    ats: "personio"
-    personio_handle: "stark"
+    career_url: "https://stark-defence.com/en/career"
+    ats: "greenhouse"
     segment: "startup"
-    note: "auto-detected via add_company.py on 2026-09-29; confirmed 138 postings live; sourced via Pegel Berlin's CC0 company export (pegel.berlin/data/companies.json)"
+    note: "auto-detected via add_company.py on 2026-09-29; confirmed 138 postings live; sourced via Pegel Berlin's CC0 company export (pegel.berlin/data/companies.json). Personio handle 'stark' returned 404; careers page now links Greenhouse board 'skdse' (EU-hosted board, but the standard boards-api serves it), 194 postings, live-checked 2026-12-11"
+    greenhouse_board_token: "skdse"
 
   - name: "Startup Insider"
     category: "b2b"
@@ -8321,13 +8322,13 @@ companies:
     segment: "startup"
     note: "auto-detected via add_company.py on 2026-09-29; confirmed 14 postings live; YC batch Summer 2021"
 
-  - name: "Zuma"
+  - name: "Venn"
     category: "b2b"
-    career_url: "https://www.getzuma.com/"
-    ats: "lever"
-    lever_handle: "getzuma"
+    career_url: "https://venn.city/careers"
+    ats: "greenhouse"
     segment: "startup"
-    note: "auto-detected via add_company.py on 2026-09-29; confirmed 6 postings live; YC batch Summer 2021"
+    note: "auto-detected via add_company.py on 2026-09-29; confirmed 6 postings live; YC batch Summer 2021. formerly Zuma (getzuma.com/careers redirects to venn.city); Lever handle 'getzuma' returned 404, now Greenhouse board 'venncity', live-checked 2026-12-11"
+    greenhouse_board_token: "venncity"
 
 
   # ---------------------------------------------------------------------
@@ -8349,11 +8350,11 @@ companies:
 
   - name: "Jack & Jill"
     category: "b2b_software"
-    career_url: "https://www.jackandjill.ai/about-us"
+    career_url: "https://www.jackandjill.ai/careers"
     ats: "ashby"
-    ashby_board_token: "jack-jill-external-ats"
+    ashby_board_token: "jack-jill"
     segment: "startup"
-    note: "auto-detected via add_company.py on 2026-09-30; confirmed 6 postings live; sourced via Antler's public portfolio page (country: UK)"
+    note: "auto-detected via add_company.py on 2026-09-30; confirmed 6 postings live; sourced via Antler's public portfolio page (country: UK). Ashby board 'jack-jill-external-ats' returned 404; careers page now embeds board 'jack-jill', live-checked 2026-12-11"
 
   - name: "Mast"
     category: "fintech"
