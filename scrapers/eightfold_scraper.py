@@ -1,3 +1,5 @@
+import time
+
 import requests
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -24,7 +26,8 @@ def parse_search_results(data: dict, base_url: str, source: str) -> list[dict]:
 
 
 def fetch_live_search(
-    base_url: str, domain: str, source: str, query: str = "", location: str = "", limit: int = 100
+    base_url: str, domain: str, source: str, query: str = "", location: str = "", limit: int = 100,
+    delay: float = 0.0,
 ) -> list[dict]:
     """
     Eightfold AI has a public JSON API at /api/apply/v2/jobs, no login
@@ -46,13 +49,16 @@ def fetch_live_search(
 
     The API ignores a higher `num` and caps itself at 10 results per page,
     so we paginate via `start` until nothing more comes back, `count` is
-    reached, or `limit` is reached.
+    reached, or `limit` is reached. `delay` seconds are waited before every
+    page after the first -- Eightfold answers a fast burst of pages with 429.
     """
     session = requests.Session()
     jobs: dict[str, dict] = {}
     start = 0
 
     while len(jobs) < limit:
+        if start:
+            time.sleep(delay)
         resp = session.get(
             f"{base_url.rstrip('/')}/api/apply/v2/jobs",
             params={"domain": domain, "query": query, "location": location, "start": start, "num": PAGE_SIZE},

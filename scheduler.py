@@ -85,6 +85,11 @@ LAST_FETCH_ERROR: Exception | None = None
 # where their last keyword got through.
 WORKDAY_COMPANIES: set[str] = set()
 WORKDAY_SWEEP_DONE: dict[str, str] = {}
+# Companies parked as `ats: "unknown"` in companies.yaml have no scraper, so
+# nothing of theirs can still be confirmed open -- whatever they had open
+# when they were parked would otherwise stay open here and active on the Hub
+# forever. Counted as fully covered with nothing found, so it all closes.
+PARKED_COMPANIES: set[str] = set()
 
 
 def _company_from_label(label: str) -> str:
@@ -101,6 +106,7 @@ def _fully_scraped(cycle_start: str = "") -> dict[str, str]:
         for company in SCRAPE_SUCCESSES - SCRAPE_FAILED_COMPANIES - WORKDAY_COMPANIES
     }
     done.update(WORKDAY_SWEEP_DONE)
+    done.update({company: cycle_start for company in PARKED_COMPANIES})
     return done
 
 
@@ -372,6 +378,15 @@ def scrape_oracle_live(config: dict) -> list[dict]:
     return list(jobs_by_key.values())
 
 
+# One full listing per company per cycle instead of one search per keyword:
+# Netflix (~450 jobs) and HSBC (~1,400) answered the per-keyword bursts --
+# up to 10 pages for each of ~24 keywords, back to back -- with 429s nearly
+# every cycle. A full listing is fewer calls, covers every open job (scoring
+# is local and filters on relevance anyway) and, paced, stays under the limit.
+EIGHTFOLD_DELAY_SECONDS = 1.0
+EIGHTFOLD_MAX_JOBS = 5000
+
+
 def scrape_eightfold_live(config: dict) -> list[dict]:
     jobs_by_key: dict[tuple[str, str], dict] = {}
 
@@ -380,13 +395,13 @@ def scrape_eightfold_live(config: dict) -> list[dict]:
         domain = company.get("eightfold_domain")
         if not base_url or not domain:
             continue
-        for keyword in config["keywords"]:
-            jobs = _safe_fetch(
-                f"eightfold:{company['name']}:{keyword}",
-                fetch_eightfold, base_url=base_url, domain=domain, source=company["name"], query=keyword,
-            )
-            for job in jobs or []:
-                jobs_by_key[(job["source"], job["external_id"])] = job
+        jobs = _safe_fetch(
+            f"eightfold:{company['name']}",
+            fetch_eightfold, base_url=base_url, domain=domain, source=company["name"],
+            limit=EIGHTFOLD_MAX_JOBS, delay=EIGHTFOLD_DELAY_SECONDS,
+        )
+        for job in jobs or []:
+            jobs_by_key[(job["source"], job["external_id"])] = job
 
     return list(jobs_by_key.values())
 
@@ -669,6 +684,7 @@ def scrape(scrape_live: bool, config: dict, conn: sqlite3.Connection, cycle_star
         # Recruitee). Company pages (still
         # synthetic fixtures), LinkedIn and Indeed stay off until those are
         # tested and approved separately (see CLAUDE.md's hard rules).
+        PARKED_COMPANIES.update(c["name"] for c in config["companies"] if c.get("ats") == "unknown")
         return (
             scrape_workday_live(config, conn, cycle_start)
             + scrape_successfactors_live(config)
@@ -904,6 +920,7 @@ def run(scrape_live: bool, dry_run: bool) -> dict:
     SCRAPE_FAILED_COMPANIES.clear()
     WORKDAY_COMPANIES.clear()
     WORKDAY_SWEEP_DONE.clear()
+    PARKED_COMPANIES.clear()
     cycle_start = datetime.now(timezone.utc).isoformat()
 
     scraped = scrape(scrape_live, config, conn, cycle_start)
