@@ -136,11 +136,10 @@ companies:
   # Fashion & lifestyle
   - name: "PVH"
     category: "fashion"
-    career_url: "https://careers.pvh.com"
-    ats: "workday"
-    workday_host: "pvh.wd1.myworkdayjobs.com"
-    workday_site: "PVH_Careers"
-    note: "incl. Tommy Hilfiger/Calvin Klein"
+    career_url: "https://careers.pvh.com/us/en/search-results"
+    ats: "phenom"
+    phenom_base_url: "https://careers.pvh.com/us/en"
+    note: "incl. Tommy Hilfiger/Calvin Klein. Workday (pvh.wd1.myworkdayjobs.com) answered with a Cloudflare bot challenge on most calls from mid-November 2026; switched 2026-12-11 to the company's own Phenom careers site, which carries the same R-numbers, so existing rows carry over"
   - name: "Levi Strauss"
     category: "fashion"
     career_url: "https://levistraussandco.wd5.myworkdayjobs.com/External"
@@ -310,10 +309,10 @@ companies:
     note: "moved off the old Avature portal template (/en_US/jobs/SearchJobsAJAXJSON, now 301s into an HTML shell) to Radancy at some point before 2026-10-08 -- found via a user report of a network error. Site-wide listing, not Benelux-filtered (no location param used): downstream keyword/location matching already handles that, same as other company-wide scrapers."
   - name: "Philips"
     category: "beauty"
-    career_url: "https://www.careers.philips.com/nl/en/jobs"
-    ats: "workday"
-    workday_host: "philips.wd3.myworkdayjobs.com"
-    workday_site: "jobs-and-careers"
+    career_url: "https://www.careers.philips.com/global/en/search-results"
+    ats: "phenom"
+    phenom_base_url: "https://www.careers.philips.com/global/en"
+    note: "Workday (philips.wd3.myworkdayjobs.com) answered with a Cloudflare bot challenge on most calls from mid-November 2026; switched 2026-12-11 to the company's own Phenom careers site, which carries the same R-numbers, so existing rows carry over"
 
   # Tech & digital platforms
   - name: "Booking.com"
@@ -842,11 +841,10 @@ companies:
 
   - name: "MSD Nederland"
     category: "pharma"
-    career_url: "https://msd.wd5.myworkdayjobs.com/SearchJobs"
-    ats: "workday"
-    workday_host: "msd.wd5.myworkdayjobs.com"
-    workday_site: "SearchJobs"
-    note: "auto-detected via add_company.py on 2026-09-06; confirmed 827 postings live (this page returns 20 -- Workday's default page size, not the real total), no NL posting in the sample -- global list, relies on downstream location scoring"
+    career_url: "https://jobs.msd.com/gb/en/search-results"
+    ats: "phenom"
+    phenom_base_url: "https://jobs.msd.com/gb/en"
+    note: "auto-detected via add_company.py on 2026-09-06; confirmed 827 postings live (this page returns 20 -- Workday's default page size, not the real total), no NL posting in the sample -- global list, relies on downstream location scoring. Workday (msd.wd5.myworkdayjobs.com) answered with a Cloudflare bot challenge on most calls from mid-November 2026; switched 2026-12-11 to the company's own Phenom careers site, which carries the same R-numbers, so existing rows carry over"
 
   # Tech (continued)
   - name: "JetBrains"
@@ -878,11 +876,10 @@ companies:
 
   - name: "Adobe"
     category: "tech"
-    career_url: "https://adobe.wd5.myworkdayjobs.com/external_experienced"
-    ats: "workday"
-    workday_host: "adobe.wd5.myworkdayjobs.com"
-    workday_site: "external_experienced"
-    note: "auto-detected via add_company.py on 2026-09-08; confirmed 709 postings live (this page returns 20 -- Workday's default page size, not the real total) -- global list, relies on downstream location scoring"
+    career_url: "https://careers.adobe.com/us/en/search-results"
+    ats: "phenom"
+    phenom_base_url: "https://careers.adobe.com/us/en"
+    note: "auto-detected via add_company.py on 2026-09-08; confirmed 709 postings live (this page returns 20 -- Workday's default page size, not the real total) -- global list, relies on downstream location scoring. Workday (adobe.wd5.myworkdayjobs.com) answered with a Cloudflare bot challenge on most calls from mid-November 2026; switched 2026-12-11 to the company's own Phenom careers site, which carries the same R-numbers, so existing rows carry over"
 
 
   # ---------------------------------------------------------------------
