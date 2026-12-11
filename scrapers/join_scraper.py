@@ -5,6 +5,10 @@ import requests
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 NEXT_DATA_RE = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
+# Since ~2026-11-30 join.com rolls out a new front-end, company by company:
+# the same job state is embedded as JSON under pageData.jobs in this block
+# instead of Next.js's props.pageProps.initialState.jobs.
+ISLAND_DATA_RE = re.compile(r'<script[^>]*id="island-page-data"[^>]*>(.*?)</script>', re.S)
 
 
 def _fetch_raw(handle: str) -> tuple[str, dict]:
@@ -29,13 +33,19 @@ def _fetch_raw(handle: str) -> tuple[str, dict]:
     resp.raise_for_status()
     slug = resp.url.rstrip("/").rsplit("/", 1)[-1]
 
-    match = NEXT_DATA_RE.search(resp.text)
+    return slug, extract_page_data(resp.text)
+
+
+def extract_page_data(html: str) -> dict:
+    match = ISLAND_DATA_RE.search(html) or NEXT_DATA_RE.search(html)
     if not match:
-        raise ValueError("no __NEXT_DATA__ block found on join.com company page")
-    return slug, json.loads(match.group(1))
+        raise ValueError("no island-page-data or __NEXT_DATA__ block found on join.com company page")
+    return json.loads(match.group(1))
 
 
 def _jobs_state(next_data: dict) -> dict:
+    if "pageData" in next_data:
+        return next_data["pageData"].get("jobs") or {}
     return next_data.get("props", {}).get("pageProps", {}).get("initialState", {}).get("jobs", {})
 
 
