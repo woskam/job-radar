@@ -35,6 +35,8 @@ from scrapers.oracle_scraper import fetch_live_search as fetch_oracle
 from scrapers.phenom_scraper import fetch_live_search as fetch_phenom
 from scrapers.radancy_scraper import fetch_live_search as fetch_radancy
 from scrapers.recruitee_scraper import fetch_live_search as fetch_recruitee
+from scrapers.sitemap_scraper import fetch_job_index as fetch_sitemap_index
+from scrapers.sitemap_scraper import fetch_new_jobs as fetch_sitemap_jobs
 from scrapers.smartrecruiters_scraper import fetch_live_search as fetch_smartrecruiters
 from scrapers.successfactors_scraper import fetch_live_search as fetch_successfactors
 from scrapers.teamtailor_scraper import fetch_live_search as fetch_teamtailor
@@ -531,6 +533,60 @@ def scrape_werkenvoornederland_live(config: dict) -> list[dict]:
     return jobs
 
 
+# For companies whose ATS blocks us but whose own careers site publishes a
+# sitemap with one page per job, each carrying schema.org JobPosting data
+# (what Google for Jobs reads) -- e.g. Nike, whose robots.txt says "All
+# robots allowed ... just crawl it" while its Workday tenant answers with a
+# Cloudflare challenge. The sitemap (1-2 requests) is the complete list of
+# open jobs, so it alone confirms which known jobs are still open and which
+# are gone; only job pages for new ids get fetched, at most
+# SITEMAP_MAX_NEW_PER_CYCLE per company, so a first fill of ~1000 jobs is
+# spread over a day or so.
+SITEMAP_MAX_NEW_PER_CYCLE = 100
+SITEMAP_DELAY_SECONDS = 1.0
+
+
+def scrape_sitemap_live(config: dict, conn: sqlite3.Connection) -> list[dict]:
+    jobs = []
+    for company in config["companies"]:
+        if not company.get("sitemap_url"):
+            continue
+        name = company["name"]
+        index = _safe_fetch(
+            f"sitemap:{name}",
+            fetch_sitemap_index,
+            sitemap_url=company["sitemap_url"],
+            id_regex=company["sitemap_job_id_regex"],
+            child_contains=company.get("sitemap_child_contains"),
+        )
+        if not index:
+            # An empty index is treated like a failed fetch: a site that
+            # suddenly lists no jobs at all is far more likely broken than
+            # hiring-freeze-empty, and closing everything on it would be wrong.
+            SCRAPE_FAILED_COMPANIES.add(name)
+            continue
+
+        known = {row["external_id"] for row in conn.execute("SELECT external_id FROM jobs WHERE source = ?", (name,))}
+        # Already-known jobs only need their last_seen_at moved (store_jobs'
+        # upsert touches nothing else on a repeat sighting).
+        jobs += [
+            {"source": name, "external_id": external_id, "title": None, "company": name,
+             "location": None, "url": url, "description": None}
+            for external_id, url in index.items() if external_id in known
+        ]
+        new_jobs, errors = fetch_sitemap_jobs(
+            index, known, source=name, max_new=SITEMAP_MAX_NEW_PER_CYCLE, delay=SITEMAP_DELAY_SECONDS,
+        )
+        jobs += new_jobs
+        for error in errors:
+            SCRAPE_FAILURES.append(f"sitemap:{name}:page: {error}")
+            print(f"[scrape] sitemap:{name} job page skipped: {error}")
+        remaining = len(index) - len([i for i in index if i in known]) - len(new_jobs) - len(errors)
+        if remaining > 0:
+            print(f"[scrape] sitemap:{name}: {remaining} new job page(s) left for the next cycle(s)")
+    return jobs
+
+
 def scrape_no_keyword_platforms_live(config: dict) -> list[dict]:
     # Greenhouse, Jobylon, Homerun, Recruitee, UWV, VodafoneZiggo, Ashby,
     # Mollie, Personio and join.com have no (usable) server-side keyword
@@ -631,6 +687,7 @@ def scrape(scrape_live: bool, config: dict, conn: sqlite3.Connection, cycle_star
             + scrape_tsf_live(config)
             + scrape_werkenvoornederland_live(config)
             + scrape_no_keyword_platforms_live(config)
+            + scrape_sitemap_live(config, conn)
         )
 
     jobs = []
