@@ -211,8 +211,6 @@ def step_cv_and_projects() -> None:
 
 
 def convert_cv_with_claude(raw_cv: str, api_key: str) -> None:
-    from anthropic import Anthropic
-
     letters_dir = ROOT / "letters"
     cv_template = (letters_dir / "cv.example.txt").read_text()
     projects_template = (letters_dir / "projects.example.json").read_text()
@@ -239,16 +237,11 @@ Output exactly two sections, nothing else, no commentary:
 <the projects.json content, valid JSON, or [] if there's nothing to include>
 """
 
-    from letters.llm import MAX_TOKENS, MODEL, reply_text
+    from letters.llm import complete
 
     print("Calling Claude...")
     try:
-        response = Anthropic(api_key=api_key).messages.create(
-            model=MODEL,
-            max_tokens=MAX_TOKENS,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        text = reply_text(response)
+        text = complete(None, prompt, api_key=api_key)
     except Exception as e:
         print(f"Claude call failed: {e} -- edit the copied template files by hand instead.")
         return

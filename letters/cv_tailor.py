@@ -131,20 +131,10 @@ def generate_cv_variant(
 
     system_prompt, user_prompt = build_cv_tailor_prompt(job, cv_data, language)
 
-    from anthropic import Anthropic
-
-    from letters.llm import MAX_TOKENS, MODEL, ModelReplyError, reply_text
-
-    client = Anthropic()
-    response = client.messages.create(
-        model=MODEL,
-        max_tokens=MAX_TOKENS,
-        system=system_prompt,
-        messages=[{"role": "user", "content": user_prompt}],
-    )
+    from letters.llm import ModelReplyError, complete
 
     try:
-        raw = reply_text(response)
+        raw = complete(system_prompt, user_prompt)
     except ModelReplyError as exc:
         return copy.deepcopy(cv_data), [], str(exc)
 

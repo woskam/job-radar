@@ -7,10 +7,16 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from dotenv import load_dotenv
 from flask import Flask, redirect, render_template, request, send_file, url_for
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+
+# Same .env as scheduler.py and approval_worker.py -- before this, the
+# dashboard only saw DRY_RUN/API keys exported in its own shell, so it
+# silently ran in DRY_RUN (mock letters) even with DRY_RUN=false in .env.
+load_dotenv(ROOT / ".env")
 
 from db.migrations import ensure_columns
 from letters.cv_builder import build_cv_docx, build_cv_pdf
@@ -33,6 +39,7 @@ from dashboard import settings as settings_store
 import letters.cv_tailor
 import letters.generator
 import letters.interview_prep
+from letters import llm
 
 DRY_RUN = os.environ.get("DRY_RUN", "true").lower() == "true"
 
@@ -770,6 +777,11 @@ def _render_settings(**overrides):
         "search": settings_store.search_form_values(profile),
         "sender": {field: (profile.get("sender") or {}).get(field, "") for field in settings_store.SENDER_FIELDS},
         "letters": settings_store.letter_form_values(),
+        "ai": settings_store.ai_form_values(),
+        "ai_providers": llm.PROVIDERS,
+        "anthropic_models": llm.ANTHROPIC_MODELS,
+        "letter_cost": settings_store.letter_cost_estimate(),
+        "ai_check": None,
         "errors": {},
         "preview": None,
         "saved": request.args.get("saved"),
@@ -848,6 +860,41 @@ def save_letter_settings():
         return _render_settings(letters=form, errors=exc.errors), 400
     settings_store.save_letter_material(values)
     return redirect(url_for("settings", saved="letters"))
+
+
+@app.route("/settings/ai", methods=["POST"])
+def save_ai_settings():
+    if refused := _loopback_only():
+        return refused
+    form = request.form.to_dict()
+    # The form never contains a stored key, so re-rendering it after an
+    # error or a test keeps the browser's copy of the fields minus the keys.
+    shown = {**settings_store.ai_form_values(), **{k: v for k, v in form.items() if not k.endswith("_api_key")}}
+    try:
+        values = settings_store.parse_ai_form(form)
+    except settings_store.SettingsError as exc:
+        return _render_settings(ai=shown, errors=exc.errors), 400
+
+    if request.form.get("action") == "test":
+        # Check the settings as entered, before saving them: apply them to
+        # this process for the duration of the check only.
+        previous = {key: os.environ.get(key) for key in values}
+        os.environ.update(values)
+        try:
+            check = {"ok": True, "message": llm.check_connection()}
+        except llm.ConnectionCheckError as exc:
+            check = {"ok": False, "message": str(exc)}
+        finally:
+            for key, value in previous.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+        return _render_settings(ai=shown, ai_check=check)
+
+    settings_store.save_env(values)
+    os.environ.update(values)  # this dashboard uses them right away; the timers' runs read .env
+    return redirect(url_for("settings", saved="ai") + "#ai")
 
 
 @app.route("/cv")

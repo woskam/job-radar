@@ -22,6 +22,10 @@
   }
   .field textarea { min-height: 120px; resize: vertical; font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; }
   .field textarea.prose { font-family: Manrope, system-ui, sans-serif; font-size: 13.5px; min-height: 220px; }
+  .field select.field-select {
+    width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-input); background: #fff;
+    font-size: 13.5px; color: var(--text-body-2);
+  }
   .field input:focus, .field textarea:focus { outline: none; border-color: oklch(0.72 0.09 215); }
   .field.has-error input, .field.has-error textarea { border-color: #D9A9A3; background: #FDF8F7; }
   .field .field-error { font-size: 12.5px; color: #a83a3a; margin: 6px 0 0; }
@@ -48,6 +52,14 @@
   .preview-lists li .score { font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: var(--muted); }
   .preview-lists .empty { font-size: 13px; color: var(--muted-2); }
   .preview .consequence { margin: 16px 0 0; font-size: 13px; line-height: 1.55; color: var(--text-body); }
+  .check { margin-top: 16px; padding: 12px 14px; border-radius: 10px; font-size: 13.5px; line-height: 1.5; }
+  .check-ok { background: oklch(0.96 0.04 145); color: oklch(0.38 0.09 145); }
+  .check-fail { background: #FAF3F2; color: #8A5A55; }
+  .provider-fields { display: none; }
+  .provider-fields.active { display: grid; }
+  .mode-banner { margin: 0 0 18px; padding: 10px 14px; border-radius: 10px; font-size: 13px; line-height: 1.5; }
+  .mode-dry { background: oklch(0.96 0.04 85); color: oklch(0.42 0.08 75); }
+  .mode-live { background: var(--surface-subtle); border: 1px solid var(--border); color: var(--text-body); }
   .preview .warning { margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; background: oklch(0.96 0.04 85); color: oklch(0.42 0.08 75); font-size: 13px; line-height: 1.5; }
 
   @media (max-width: 760px) {
@@ -71,6 +83,7 @@
     <a href="#search">Search &amp; scoring</a>
     <a href="#sender">Your details</a>
     <a href="#letters">Letter material</a>
+    <a href="#ai">AI model</a>
   </nav>
 
   {% if saved == "search" %}
@@ -86,6 +99,8 @@
     </div>
   {% elif saved == "sender" %}
     <div class="flash flash-ok">Your details are saved. New letters and downloads use them right away.</div>
+  {% elif saved == "ai" %}
+    <div class="flash flash-ok">AI settings saved. The next letter is written with them.</div>
   {% elif saved == "letters" %}
     <div class="flash flash-ok">Letter material saved. It's used for the next letter that gets written.</div>
   {% endif %}
@@ -250,7 +265,6 @@
     <p class="subtext">
       What the letter writer knows about you. It picks the 2-3 projects whose tags best match each job,
       and matches the tone of your example letter.
-      {% if dry_run %}<br>DRY_RUN is on, so letters are placeholders and no AI calls are made.{% endif %}
     </p>
     <form method="post" action="{{ url_for('save_letter_settings') }}#letters">
       <div class="field-grid">
@@ -286,5 +300,105 @@
       </div>
     </form>
   </section>
+
+  <section class="card settings-card" id="ai">
+    <h2>AI model</h2>
+    <p class="subtext">
+      Which model writes your cover letters, tailors your CV and prepares interviews. Keys are stored in
+      <span class="mono">.env</span> on this machine and are never shown here again; leave a key field empty to keep the stored one.
+    </p>
+    {% if dry_run %}
+      <p class="mode-banner mode-dry"><strong>DRY_RUN is on</strong> (in <span class="mono">.env</span>): letters are placeholders and no AI calls are made, so nothing costs money yet.</p>
+    {% else %}
+      <p class="mode-banner mode-live"><strong>Live:</strong> letters are written by the model below, and each one is billed by your provider.</p>
+    {% endif %}
+    <form method="post" action="{{ url_for('save_ai_settings') }}#ai">
+      <div class="field-grid">
+        <div class="field wide {{ 'has-error' if errors.get('provider') }}">
+          <label for="provider">Provider</label>
+          <select id="provider" name="provider" class="field-select" onchange="showProvider(this.value)">
+            {% for key, label in ai_providers.items() %}
+              <option value="{{ key }}" {% if ai.provider == key %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          {{ field_error('provider') }}
+        </div>
+      </div>
+
+      {% set custom_model = ai.anthropic_model not in anthropic_models %}
+      <div class="field-grid provider-fields {{ 'active' if ai.provider == 'anthropic' }}" data-provider="anthropic" style="margin-top:18px;">
+        <div class="field {{ 'has-error' if errors.get('anthropic_model') }}">
+          <label for="anthropic_model">Model</label>
+          <select id="anthropic_model" name="anthropic_model" class="field-select" onchange="document.getElementById('anthropic_model_other_wrap').style.display = this.value === 'other' ? 'block' : 'none'">
+            {% for key, meta in anthropic_models.items() %}
+              <option value="{{ key }}" {% if ai.anthropic_model == key %}selected{% endif %}>{{ meta[0] }} (${{ "%g"|format(meta[1]) }} / ${{ "%g"|format(meta[2]) }} per M tokens)</option>
+            {% endfor %}
+            <option value="other" {% if custom_model %}selected{% endif %}>Other model id…</option>
+          </select>
+          <div id="anthropic_model_other_wrap" style="margin-top:8px; display: {{ 'block' if custom_model else 'none' }};">
+            <input name="anthropic_model_other" value="{{ ai.anthropic_model if custom_model and ai.anthropic_model != 'other' else ai.get('anthropic_model_other', '') }}" placeholder="e.g. claude-fable-5-2">
+          </div>
+          {{ field_error('anthropic_model') }}
+          {% if letter_cost %}
+            <p class="hint">
+              About <strong>${{ "%.3f"|format(letter_cost.cost) }}</strong> per cover letter with the saved model
+              (roughly {{ "{:,}".format(letter_cost.input_tokens) }} tokens in, {{ "{:,}".format(letter_cost.output_tokens) }} out; varies per job).
+              Tailoring a CV or preparing an interview costs about the same again.
+            </p>
+          {% endif %}
+        </div>
+        <div class="field {{ 'has-error' if errors.get('anthropic_api_key') }}">
+          <label for="anthropic_api_key">Anthropic API key</label>
+          <input id="anthropic_api_key" name="anthropic_api_key" type="password" autocomplete="off"
+                 placeholder="{{ 'Stored key ' ~ ai.anthropic_api_key_hint ~ ' -- leave empty to keep it' if ai.anthropic_api_key_hint else 'sk-ant-…' }}">
+          <p class="hint">Get one at <span class="mono">console.anthropic.com/settings/keys</span>.</p>
+          {{ field_error('anthropic_api_key') }}
+        </div>
+      </div>
+
+      <div class="field-grid provider-fields {{ 'active' if ai.provider == 'openai_compatible' }}" data-provider="openai_compatible" style="margin-top:18px;">
+        <div class="field wide {{ 'has-error' if errors.get('openai_base_url') }}">
+          <label for="openai_base_url">Server address</label>
+          <input id="openai_base_url" name="openai_base_url" value="{{ ai.openai_base_url }}">
+          <p class="hint">
+            OpenAI: <span class="mono">https://api.openai.com/v1</span> · OpenRouter: <span class="mono">https://openrouter.ai/api/v1</span> ·
+            Ollama: <span class="mono">http://localhost:11434/v1</span> · llama.cpp: <span class="mono">http://localhost:8080/v1</span>
+          </p>
+          {{ field_error('openai_base_url') }}
+        </div>
+        <div class="field {{ 'has-error' if errors.get('openai_model') }}">
+          <label for="openai_model">Model</label>
+          <input id="openai_model" name="openai_model" value="{{ ai.openai_model }}" placeholder="e.g. gpt-5 or llama3.3">
+          {{ field_error('openai_model') }}
+        </div>
+        <div class="field {{ 'has-error' if errors.get('openai_api_key') }}">
+          <label for="openai_api_key">API key</label>
+          <input id="openai_api_key" name="openai_api_key" type="password" autocomplete="off"
+                 placeholder="{{ 'Stored key ' ~ ai.openai_api_key_hint ~ ' -- leave empty to keep it' if ai.openai_api_key_hint else 'Not needed for a local server' }}">
+          {{ field_error('openai_api_key') }}
+        </div>
+        <p class="hint wide" style="margin:0;">
+          The prompts are written for Claude. Other models work, but letters may come out weaker -- check a few before relying on them.
+          There's no cost estimate for these providers.
+        </p>
+      </div>
+
+      <div class="action-row">
+        <button type="submit" name="action" value="test" class="btn">Test connection</button>
+        <button type="submit" name="action" value="save" class="btn btn-primary">Save</button>
+        <span class="note">Testing checks the key and model without generating anything, so it's free.</span>
+      </div>
+    </form>
+    {% if ai_check %}
+      <div class="check {{ 'check-ok' if ai_check.ok else 'check-fail' }}">{{ ai_check.message }}</div>
+    {% endif %}
+  </section>
 </div>
+<script>
+  function showProvider(value) {
+    document.querySelectorAll('.provider-fields').forEach(function (el) {
+      el.classList.toggle('active', el.dataset.provider === value);
+    });
+  }
+</script>
 {% endblock %}

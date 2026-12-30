@@ -171,18 +171,9 @@ def generate_letter(
             f"{feedback_line}"
         )
 
-    from anthropic import Anthropic
+    from letters.llm import complete
 
-    from letters.llm import MAX_TOKENS, MODEL, reply_text
-
-    client = Anthropic()
-    response = client.messages.create(
-        model=MODEL,
-        max_tokens=MAX_TOKENS,
-        system=system_prompt,
-        messages=[{"role": "user", "content": user_prompt}],
-    )
-    return reply_text(response)
+    return complete(system_prompt, user_prompt)
 
 
 def save_letter(conn: sqlite3.Connection, job_id: int, draft: str, language: str = "en") -> None:

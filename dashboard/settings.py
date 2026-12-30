@@ -9,6 +9,8 @@ file easy to hand-edit later (the same reason setup_wizard.py edits it by
 regex). Every write keeps the previous version next to it as <name>.bak.
 """
 import json
+import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -21,7 +23,13 @@ from ruamel.yaml.scalarstring import ScalarString
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from letters.generator import CV_PATH_EN, CV_PATH_NL, EXAMPLE_LETTER_PATH, PROJECTS_PATH
+from dotenv import dotenv_values
+
+from letters import llm
+from letters.generator import (
+    CV_PATH_EN, CV_PATH_NL, EXAMPLE_LETTER_PATH, PROJECTS_PATH,
+    build_prompt, load_cv, load_example_letter, load_projects, select_relevant_projects,
+)
 from matching.scorer import PROFILE_PATH, RESCORABLE_WHERE, score_breakdown
 
 PREVIEW_EXAMPLES = 8
@@ -365,3 +373,111 @@ def preview(conn: sqlite3.Connection, current: dict, proposed: dict) -> dict:
         "to_reject": to_reject,
         "many_new_reviews": to_review >= MANY_NEW_REVIEWS,
     }
+
+
+# --- AI provider (.env) ---------------------------------------------------
+
+ENV_PATH = ROOT / ".env"
+AI_ENV_KEYS = ("AI_PROVIDER", "ANTHROPIC_MODEL", "ANTHROPIC_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_API_KEY")
+SECRET_ENV_KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY")
+_NO_SPACES = re.compile(r"^\S*$")
+
+# A rough cover letter: the prompt is built from your real CV, projects and
+# example letter plus a job description of typical length; the reply is a
+# ~400-word letter plus the model's thinking, which varies a lot per job.
+TYPICAL_DESCRIPTION_CHARS = 4000
+TYPICAL_OUTPUT_TOKENS = 3000
+CHARS_PER_TOKEN = 3.5
+
+
+def ai_form_values() -> dict:
+    """What the AI section shows. Keys are never sent back to the browser --
+    only whether one is set, and its last four characters to recognise it."""
+    env = {**dotenv_values(ENV_PATH), **{k: os.environ[k] for k in AI_ENV_KEYS if k in os.environ}}
+    values = {
+        "provider": env.get("AI_PROVIDER") or llm.DEFAULT_PROVIDER,
+        "anthropic_model": env.get("ANTHROPIC_MODEL") or llm.DEFAULT_ANTHROPIC_MODEL,
+        "openai_base_url": env.get("OPENAI_BASE_URL") or llm.DEFAULT_OPENAI_BASE_URL,
+        "openai_model": env.get("OPENAI_MODEL") or "",
+    }
+    for key in SECRET_ENV_KEYS:
+        secret = env.get(key) or ""
+        values[f"{key.lower()}_hint"] = f"…{secret[-4:]}" if len(secret) > 8 else ("set" if secret else "")
+    return values
+
+
+def parse_ai_form(form: dict) -> dict:
+    """The AI section -> the .env values it sets. An empty key field means
+    "keep the stored key", so a key never has to be shown to be kept."""
+    errors = {}
+    provider = form.get("provider", "")
+    if provider not in llm.PROVIDERS:
+        errors["provider"] = "Pick a provider."
+    anthropic_model = form.get("anthropic_model", "").strip()
+    if anthropic_model == "other":
+        anthropic_model = form.get("anthropic_model_other", "").strip()
+    openai_base_url = form.get("openai_base_url", "").strip().rstrip("/")
+    openai_model = form.get("openai_model", "").strip()
+
+    if provider == "anthropic" and not anthropic_model:
+        errors["anthropic_model"] = "Pick a model."
+    if provider == "openai_compatible":
+        if not openai_base_url.startswith(("http://", "https://")):
+            errors["openai_base_url"] = "Enter the server's address, starting with http:// or https://."
+        if not openai_model:
+            errors["openai_model"] = "Enter the model name the server knows it by."
+
+    values = {
+        "AI_PROVIDER": provider,
+        "ANTHROPIC_MODEL": anthropic_model,
+        "OPENAI_BASE_URL": openai_base_url,
+        "OPENAI_MODEL": openai_model,
+    }
+    for key in SECRET_ENV_KEYS:
+        secret = form.get(key.lower(), "").strip()
+        if secret:
+            values[key] = secret
+    for key, value in values.items():
+        if not _NO_SPACES.match(value):
+            errors[key.lower()] = "This can't contain spaces or line breaks."
+    if errors:
+        raise SettingsError(errors)
+    return values
+
+
+def save_env(values: dict, path: Path = ENV_PATH) -> None:
+    """Sets KEY=value lines in .env, leaving every other line (and comment)
+    as it is; keys not there yet are added at the end. No .bak here -- a
+    copy would just be one more file holding your API keys. The file is
+    kept readable by its owner only."""
+    lines = path.read_text().splitlines() if path.exists() else []
+    remaining = dict(values)
+    for i, line in enumerate(lines):
+        key = line.split("=", 1)[0].strip() if "=" in line and not line.lstrip().startswith("#") else None
+        if key in remaining:
+            lines[i] = f"{key}={remaining.pop(key)}"
+    if remaining:
+        lines += ["", "# AI provider -- set from the dashboard's Settings page."]
+        lines += [f"{key}={value}" for key, value in remaining.items()]
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    tmp.replace(path)
+
+
+def letter_cost_estimate() -> dict | None:
+    """A rough cost for one cover letter with the configured model, from the
+    size of a prompt built from your own CV, projects and example letter."""
+    try:
+        projects = load_projects()
+        job = {"title": "Example role", "company": "Example company", "description": "x" * TYPICAL_DESCRIPTION_CHARS}
+        example = load_example_letter() if EXAMPLE_LETTER_PATH.exists() else ""
+        system, user = build_prompt(job, load_cv(), select_relevant_projects(job, projects), example, "en")
+    except (OSError, ValueError, KeyError):
+        return None
+    input_tokens = int((len(system) + len(user)) / CHARS_PER_TOKEN)
+    cost = llm.estimate_cost(input_tokens, TYPICAL_OUTPUT_TOKENS)
+    if cost is None:
+        return None
+    return {"cost": cost, "input_tokens": input_tokens, "output_tokens": TYPICAL_OUTPUT_TOKENS}

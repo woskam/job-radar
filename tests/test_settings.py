@@ -135,10 +135,42 @@ def test_request_guards():
     assert remote.status_code == 403, "settings change from another machine accepted"
 
 
+def test_ai_settings():
+    env = TMP / ".env"
+    env.write_text("# keep me\nDRY_RUN=true\nANTHROPIC_API_KEY=sk-ant-old-key-1234\n")
+    form = {"provider": "anthropic", "anthropic_model": "other", "anthropic_model_other": "claude-opus-5-5",
+            "openai_base_url": "https://api.openai.com/v1", "openai_model": "", "anthropic_api_key": "", "openai_api_key": ""}
+    values = settings_store.parse_ai_form(form)
+    assert values["ANTHROPIC_MODEL"] == "claude-opus-5-5"
+    assert "ANTHROPIC_API_KEY" not in values, "an empty key field must keep the stored key"
+
+    settings_store.save_env(values, env)
+    text = env.read_text()
+    assert text.startswith("# keep me\nDRY_RUN=true\nANTHROPIC_API_KEY=sk-ant-old-key-1234\n"), text
+    assert "AI_PROVIDER=anthropic" in text and "ANTHROPIC_MODEL=claude-opus-5-5" in text
+    assert oct(env.stat().st_mode & 0o777) == "0o600", "a file holding API keys must be private"
+
+    settings_store.save_env({"ANTHROPIC_API_KEY": "sk-ant-new-key-5678"}, env)
+    assert env.read_text().count("ANTHROPIC_API_KEY=") == 1 and "sk-ant-new-key-5678" in env.read_text()
+
+    try:
+        settings_store.parse_ai_form({**form, "provider": "openai_compatible", "openai_base_url": "localhost:11434"})
+    except settings_store.SettingsError as exc:
+        assert set(exc.errors) == {"openai_base_url", "openai_model"}, exc.errors
+    else:
+        raise AssertionError("invalid OpenAI-compatible settings were accepted")
+
+    # The settings page must never send a stored key back to the browser.
+    os.environ["ANTHROPIC_API_KEY"] = "sk-ant-secret-never-shown-9999"
+    page = app.test_client().get("/settings").get_data(as_text=True)
+    assert "sk-ant-secret-never-shown" not in page and "…9999" in page
+
+
 if __name__ == "__main__":
     test_form_round_trip()
     test_save_keeps_comments()
     test_preview_and_rescore()
     test_request_guards()
+    test_ai_settings()
     shutil.rmtree(TMP)
     print("Test passed")
