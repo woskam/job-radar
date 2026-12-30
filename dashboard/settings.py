@@ -1,0 +1,367 @@
+"""
+Everything behind the dashboard's /settings page: turning the form into
+profile.yaml values (and back), writing profile.yaml and the letter
+material, and the "what would this change" preview.
+
+profile.yaml is written with ruamel.yaml's round-trip mode, not PyYAML --
+a plain load+dump would throw away the explanatory comments that make the
+file easy to hand-edit later (the same reason setup_wizard.py edits it by
+regex). Every write keeps the previous version next to it as <name>.bak.
+"""
+import json
+import shutil
+import sqlite3
+import sys
+from pathlib import Path
+
+from ruamel.yaml import YAML
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.scalarstring import ScalarString
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from letters.generator import CV_PATH_EN, CV_PATH_NL, EXAMPLE_LETTER_PATH, PROJECTS_PATH
+from matching.scorer import PROFILE_PATH, RESCORABLE_WHERE, score_breakdown
+
+PREVIEW_EXAMPLES = 8
+# Rescoring can move many jobs into 'scored' at once, and the next scheduler
+# run sends one Telegram approval request per scored job.
+MANY_NEW_REVIEWS = 50
+
+LETTER_FILES = {
+    "cv_en": CV_PATH_EN,
+    "cv_nl": CV_PATH_NL,
+    "example_letter": EXAMPLE_LETTER_PATH,
+}
+
+
+class SettingsError(ValueError):
+    """One or more form fields can't be saved; .errors maps field -> message."""
+
+    def __init__(self, errors: dict[str, str]):
+        super().__init__("; ".join(errors.values()))
+        self.errors = errors
+
+
+def _yaml() -> YAML:
+    yaml = YAML()
+    yaml.preserve_quotes = True
+    yaml.indent(mapping=2, sequence=4, offset=2)
+    yaml.width = 4096
+    return yaml
+
+
+def _lines(text: str) -> list[str]:
+    # A line in double quotes is taken literally, spaces included -- some
+    # location markers rely on them (e.g. " us," must not match "campus,").
+    values = []
+    for line in text.splitlines():
+        line = line.strip()
+        if len(line) >= 2 and line[0] == line[-1] == '"':
+            values.append(line[1:-1])
+        elif line:
+            values.append(line)
+    return values
+
+
+def _as_lines(values) -> str:
+    """The reverse of _lines(): quotes a value whose spaces would otherwise be lost."""
+    return "\n".join(f'"{v}"' if v != v.strip() else v for v in values or [])
+
+
+def _number(errors: dict, field: str, raw: str, low: float, high: float) -> float | None:
+    try:
+        value = float(raw.strip().replace(",", "."))
+    except ValueError:
+        errors[field] = f"{field.replace('_', ' ').capitalize()} must be a number."
+        return None
+    if not low <= value <= high:
+        errors[field] = f"{field.replace('_', ' ').capitalize()} must be between {low:g} and {high:g}."
+        return None
+    return int(value) if value == int(value) else value
+
+
+# --- profile.yaml: search & scoring ---------------------------------------
+
+def search_form_values(profile: dict) -> dict:
+    """profile.yaml -> the strings the settings form shows."""
+    weights = {k.lower(): v for k, v in (profile.get("keyword_weights") or {}).items()}
+    keyword_lines = []
+    for kw in profile.get("keywords") or []:
+        weight = weights.get(kw.lower())
+        keyword_lines.append(f"{kw}: {weight:g}" if weight is not None else kw)
+    loc = profile.get("location") or {}
+    scoring = profile.get("scoring") or {}
+    return {
+        "keywords": "\n".join(keyword_lines),
+        "exclude_title_keywords": _as_lines(scoring.get("exclude_title_keywords")),
+        "threshold": f"{scoring.get('threshold', 0.6):g}",
+        "center": loc.get("center", ""),
+        "bonus_cities": _as_lines(loc.get("bonus_cities")),
+        "home_markers": _as_lines(loc.get("netherlands_markers")),
+        "foreign_markers": _as_lines(loc.get("foreign_markers")),
+        "outside_penalty": f"{loc.get('outside_netherlands_penalty', 0):g}",
+    }
+
+
+def parse_search_form(form: dict) -> dict:
+    """The settings form -> the profile.yaml values it sets. Raises
+    SettingsError listing every invalid field at once."""
+    errors: dict[str, str] = {}
+
+    keywords, weights = [], {}
+    for line in _lines(form.get("keywords", "")):
+        keyword, sep, weight = line.rpartition(":")
+        if not sep:
+            keyword, weight = line, ""
+        keyword = keyword.strip().strip('"')
+        if not keyword:
+            continue
+        if weight.strip():
+            value = _number(errors, "keywords", weight, 0, 5)
+            if value is None:
+                errors["keywords"] = f'Weight in "{line}" must be a number between 0 and 5.'
+                continue
+            weights[keyword.lower()] = value
+        keywords.append(keyword)
+    if not keywords:
+        errors["keywords"] = "Add at least one keyword."
+
+    center = form.get("center", "").strip()
+    if not center:
+        errors["center"] = "Enter the city you're searching around."
+
+    threshold = _number(errors, "threshold", form.get("threshold", ""), 0, 1)
+    penalty = _number(errors, "outside_penalty", form.get("outside_penalty", ""), -5, 0)
+
+    if errors:
+        raise SettingsError(errors)
+    return {
+        "keywords": keywords,
+        "keyword_weights": weights,
+        "exclude_title_keywords": _lines(form.get("exclude_title_keywords", "")),
+        "threshold": threshold,
+        "center": center,
+        "bonus_cities": _lines(form.get("bonus_cities", "")) or [center],
+        "netherlands_markers": [m.lower() for m in _lines(form.get("home_markers", ""))],
+        "foreign_markers": [m.lower() for m in _lines(form.get("foreign_markers", ""))],
+        "outside_netherlands_penalty": penalty,
+    }
+
+
+def apply_search_values(profile: dict, values: dict) -> dict:
+    """A copy of `profile` (a plain dict) with the search values applied --
+    what load_config() would return after saving, for the preview."""
+    loc = {**(profile.get("location") or {})}
+    scoring = {**(profile.get("scoring") or {})}
+    loc.update({k: values[k] for k in ("center", "bonus_cities", "netherlands_markers",
+                                       "foreign_markers", "outside_netherlands_penalty")})
+    scoring.update({"threshold": values["threshold"], "exclude_title_keywords": values["exclude_title_keywords"]})
+    return {**profile, "keywords": values["keywords"], "keyword_weights": values["keyword_weights"],
+            "location": loc, "scoring": scoring}
+
+
+# The helpers below change profile.yaml in place, the way a person editing
+# it by hand would: an unchanged value isn't touched at all, a changed one
+# keeps the quoting style of what was there, and a comment stays with the
+# item it was written next to. ruamel stores a comment *above* a key or
+# list item on the item before it, so the comment block above the next key
+# in the file always hangs off the last item -- that one moves along to
+# whatever is last after the edit.
+
+def _styled(old, value):
+    if isinstance(value, str) and isinstance(old, ScalarString):
+        return type(old)(value)
+    return value
+
+
+def _set_scalar(parent, key, value) -> None:
+    old = parent.get(key)
+    if old != value:
+        parent[key] = _styled(old, value)
+
+
+def _replace_seq(parent, key, values: list) -> None:
+    seq = parent.get(key)
+    if not isinstance(seq, CommentedSeq) or not len(seq):
+        parent[key] = values
+        return
+    if list(seq) == values:
+        return
+    last = len(seq) - 1
+    tail = seq.ca.items.get(last)
+    comment_by_value = {seq[i]: c for i, c in seq.ca.items.items() if i != last and i < len(seq)}
+    style = seq[0]
+    del seq[:]
+    seq.extend(_styled(style, v) for v in values)
+    seq.ca.items.clear()
+    for i, value in enumerate(values[:-1]):
+        if value in comment_by_value:
+            seq.ca.items[i] = comment_by_value[value]
+    if tail and values:
+        seq.ca.items[len(values) - 1] = tail
+
+
+def _replace_map(parent, key, values: dict) -> None:
+    mapping = parent.get(key)
+    if not isinstance(mapping, CommentedMap) or not len(mapping):
+        parent[key] = values
+        return
+    if dict(mapping) == values:
+        return
+    old_last = list(mapping)[-1]
+    tail = mapping.ca.items.pop(old_last, None)
+    for k in [k for k in mapping if k not in values]:
+        del mapping[k]
+        mapping.ca.items.pop(k, None)
+    for k, v in values.items():
+        if mapping.get(k) != v:
+            mapping[k] = v
+    if tail and len(mapping):
+        mapping.ca.items[list(mapping)[-1]] = tail
+
+
+def _backup(path: Path) -> None:
+    if path.exists():
+        shutil.copy2(path, path.with_name(path.name + ".bak"))
+
+
+def _write_profile(update, path: Path) -> None:
+    yaml = _yaml()
+    with open(path) as f:
+        data = yaml.load(f)
+    update(data)
+    _backup(path)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w") as f:
+        yaml.dump(data, f)
+    tmp.replace(path)
+
+
+def save_search_values(values: dict, path: Path = PROFILE_PATH) -> None:
+    def update(data):
+        _replace_seq(data, "keywords", values["keywords"])
+        _replace_map(data, "keyword_weights", values["keyword_weights"])
+        loc = data.setdefault("location", {})
+        _set_scalar(loc, "center", values["center"])
+        for key in ("bonus_cities", "netherlands_markers", "foreign_markers"):
+            _replace_seq(loc, key, values[key])
+        _set_scalar(loc, "outside_netherlands_penalty", values["outside_netherlands_penalty"])
+        scoring = data.setdefault("scoring", {})
+        _set_scalar(scoring, "threshold", values["threshold"])
+        _replace_seq(scoring, "exclude_title_keywords", values["exclude_title_keywords"])
+
+    _write_profile(update, path)
+
+
+# --- profile.yaml: sender -------------------------------------------------
+
+SENDER_FIELDS = ("name", "address", "email", "url")
+
+
+def parse_sender_form(form: dict) -> dict:
+    sender = {field: form.get(field, "").strip() for field in SENDER_FIELDS}
+    errors = {}
+    if not sender["name"]:
+        errors["name"] = "Your name goes on every letter -- it can't be empty."
+    if sender["email"] and "@" not in sender["email"]:
+        errors["email"] = "That doesn't look like an email address."
+    # The letterhead links it as https://<url>, so store it without a scheme.
+    sender["url"] = sender["url"].removeprefix("https://").removeprefix("http://").rstrip("/")
+    if errors:
+        raise SettingsError(errors)
+    return sender
+
+
+def save_sender(sender: dict, path: Path = PROFILE_PATH) -> None:
+    def update(data):
+        block = data.setdefault("sender", {})
+        for field in SENDER_FIELDS:
+            _set_scalar(block, field, sender[field])
+
+    _write_profile(update, path)
+
+
+# --- letter material ------------------------------------------------------
+
+def letter_form_values() -> dict:
+    values = {key: path.read_text() if path.exists() else "" for key, path in LETTER_FILES.items()}
+    values["projects"] = PROJECTS_PATH.read_text() if PROJECTS_PATH.exists() else "[]"
+    return values
+
+
+def parse_letter_form(form: dict) -> dict:
+    values = {key: form.get(key, "").replace("\r\n", "\n").strip() for key in (*LETTER_FILES, "projects")}
+    errors = {}
+    if not values["cv_en"]:
+        errors["cv_en"] = "The letter generator needs your CV -- this can't be empty."
+    try:
+        projects = json.loads(values["projects"] or "[]")
+        if not isinstance(projects, list) or not all(isinstance(p, dict) and p.get("name") for p in projects):
+            errors["projects"] = 'Projects must be a list of objects that each have at least a "name".'
+    except json.JSONDecodeError as exc:
+        errors["projects"] = f"Projects isn't valid JSON: {exc.msg} (line {exc.lineno}, column {exc.colno})."
+    if errors:
+        raise SettingsError(errors)
+    values["projects"] = json.dumps(projects, indent=2, ensure_ascii=False)
+    return values
+
+
+def save_letter_material(values: dict) -> None:
+    for key, path in LETTER_FILES.items():
+        text = values[key]
+        if not text and not path.exists():
+            continue  # optional file (Dutch CV, example letter) left empty
+        _backup(path)
+        path.write_text(text + "\n" if text else "")
+    _backup(PROJECTS_PATH)
+    PROJECTS_PATH.write_text(values["projects"] + "\n")
+
+
+# --- preview --------------------------------------------------------------
+
+def preview(conn: sqlite3.Connection, current: dict, proposed: dict) -> dict:
+    """How the proposed settings would change matching on the jobs that are
+    open right now, without saving anything. `current`/`proposed` are full
+    configs (load_config() shape)."""
+    rows = conn.execute(
+        f"SELECT id, title, company, location, source, status, rejected_stage, "
+        f"({RESCORABLE_WHERE}) AS rescorable FROM jobs WHERE closed_at IS NULL"
+    ).fetchall()
+    old_threshold = current["scoring"]["threshold"]
+    new_threshold = proposed["scoring"]["threshold"]
+
+    above_old = above_new = to_review = to_reject = 0
+    gained, lost = [], []
+    for row in rows:
+        job = {"title": row["title"], "location": row["location"], "source": row["source"]}
+        old = score_breakdown(job, current)["total"]
+        new = score_breakdown(job, proposed)["total"]
+        was_in, is_in = old >= old_threshold, new >= new_threshold
+        above_old += was_in
+        above_new += is_in
+        if is_in and not was_in:
+            gained.append({**dict(row), "score": new})
+        elif was_in and not is_in:
+            lost.append({**dict(row), "score": new})
+        if row["rescorable"]:
+            if is_in and row["status"] == "rejected":
+                to_review += 1
+            elif not is_in and row["status"] != "rejected":
+                to_reject += 1
+
+    gained.sort(key=lambda j: j["score"], reverse=True)
+    lost.sort(key=lambda j: j["score"])
+    return {
+        "open_jobs": len(rows),
+        "above_old": above_old,
+        "above_new": above_new,
+        "gained_count": len(gained),
+        "lost_count": len(lost),
+        "gained": gained[:PREVIEW_EXAMPLES],
+        "lost": lost[:PREVIEW_EXAMPLES],
+        "to_review": to_review,
+        "to_reject": to_reject,
+        "many_new_reviews": to_review >= MANY_NEW_REVIEWS,
+    }

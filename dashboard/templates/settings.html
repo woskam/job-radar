@@ -1,0 +1,290 @@
+{% extends "base.html" %}
+{% block title %}Settings — Job Radar{% endblock %}
+
+{% block extra_style %}
+  .settings-wrap { max-width: 880px; display: flex; flex-direction: column; gap: 22px; }
+  .settings-wrap > h1 { margin: 0; font-size: 27px; font-weight: 700; letter-spacing: -0.025em; }
+  .settings-intro { margin: -12px 0 0; font-size: 14px; color: var(--muted); line-height: 1.55; }
+  .settings-nav { display: flex; gap: 8px; flex-wrap: wrap; }
+  .settings-nav a { font-size: 13px; padding: 7px 12px; border-radius: 99px; border: 1px solid var(--border-input); background: #fff; color: var(--text-body); }
+  .settings-nav a:hover { border-color: var(--border-hover); color: var(--text); }
+
+  .settings-card { padding: 24px 26px 22px; scroll-margin-top: 20px; }
+  .settings-card h2 { margin: 0 0 4px; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
+  .settings-card > p.subtext { margin: 0 0 20px; font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+  .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 20px; }
+  .field-grid .wide { grid-column: 1 / -1; }
+  .field label { display: block; font-size: 13px; font-weight: 600; color: var(--text-body-2); margin-bottom: 6px; }
+  .field .hint { font-size: 12.5px; color: var(--muted-2); margin: 6px 0 0; line-height: 1.5; }
+  .field input, .field textarea {
+    width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-input); background: #fff;
+    font-size: 13.5px; color: var(--text-body-2); line-height: 1.5;
+  }
+  .field textarea { min-height: 120px; resize: vertical; font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; }
+  .field textarea.prose { font-family: Manrope, system-ui, sans-serif; font-size: 13.5px; min-height: 220px; }
+  .field input:focus, .field textarea:focus { outline: none; border-color: oklch(0.72 0.09 215); }
+  .field.has-error input, .field.has-error textarea { border-color: #D9A9A3; background: #FDF8F7; }
+  .field .field-error { font-size: 12.5px; color: #a83a3a; margin: 6px 0 0; }
+  .action-row { display: flex; gap: 8px; margin-top: 20px; flex-wrap: wrap; align-items: center; }
+  .action-row .note { font-size: 12.5px; color: var(--muted-2); }
+
+  .flash { padding: 12px 16px; border-radius: 12px; font-size: 13.5px; line-height: 1.5; }
+  .flash-ok { background: oklch(0.96 0.04 145); color: oklch(0.38 0.09 145); }
+  .flash-error { background: #FAF3F2; color: #8A5A55; }
+
+  .preview { margin-top: 22px; padding: 18px 20px; border-radius: 12px; background: var(--surface-subtle); border: 1px solid var(--border); }
+  .preview h3 { margin: 0 0 12px; font-size: 14px; font-weight: 700; }
+  .preview-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .stat { padding: 12px 14px; border-radius: 10px; background: #fff; border: 1px solid var(--border); }
+  .stat .value { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+  .stat .label { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .stat .delta-up { color: oklch(0.45 0.1 145); }
+  .stat .delta-down { color: var(--danger-text); }
+  .preview-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .preview-lists h4 { margin: 0 0 8px; font-size: 12.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .preview-lists ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 7px; }
+  .preview-lists li { font-size: 13px; line-height: 1.4; color: var(--text-body-2); }
+  .preview-lists li .meta { display: block; font-size: 12px; color: var(--muted-2); }
+  .preview-lists li .score { font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: var(--muted); }
+  .preview-lists .empty { font-size: 13px; color: var(--muted-2); }
+  .preview .consequence { margin: 16px 0 0; font-size: 13px; line-height: 1.55; color: var(--text-body); }
+  .preview .warning { margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; background: oklch(0.96 0.04 85); color: oklch(0.42 0.08 75); font-size: 13px; line-height: 1.5; }
+
+  @media (max-width: 760px) {
+    .field-grid, .preview-lists, .preview-stats { grid-template-columns: minmax(0, 1fr); }
+  }
+{% endblock %}
+
+{% macro field_error(name) %}
+  {% if errors.get(name) %}<p class="field-error">{{ errors[name] }}</p>{% endif %}
+{% endmacro %}
+
+{% block content %}
+<div class="settings-wrap">
+  <h1>Settings</h1>
+  <p class="settings-intro">
+    What Job Radar searches for, how it scores what it finds, and what it writes letters with.
+    Everything here is saved on this machine, in <span class="mono">profile.yaml</span> and the files in
+    <span class="mono">letters/</span>; the previous version of each is kept as a <span class="mono">.bak</span> file.
+  </p>
+  <nav class="settings-nav">
+    <a href="#search">Search &amp; scoring</a>
+    <a href="#sender">Your details</a>
+    <a href="#letters">Letter material</a>
+  </nav>
+
+  {% if saved == "search" %}
+    <div class="flash flash-ok">
+      Search settings saved.
+      {% set up = request.args.get('up', '0') | int %}{% set down = request.args.get('down', '0') | int %}
+      {% if up or down %}
+        {{ up }} job{{ '' if up == 1 else 's' }} moved into the review queue, {{ down }} dropped out of it.
+      {% else %}
+        No job changed status.
+      {% endif %}
+      New keywords are searched for from the next scrape run on.
+    </div>
+  {% elif saved == "sender" %}
+    <div class="flash flash-ok">Your details are saved. New letters and downloads use them right away.</div>
+  {% elif saved == "letters" %}
+    <div class="flash flash-ok">Letter material saved. It's used for the next letter that gets written.</div>
+  {% endif %}
+  {% if errors %}
+    <div class="flash flash-error">Nothing was saved -- fix the field{{ '' if errors|length == 1 else 's' }} marked below.</div>
+  {% endif %}
+
+  <section class="card settings-card" id="search">
+    <h2>Search &amp; scoring</h2>
+    <p class="subtext">
+      Each job gets a score from 0 to 1: 70% from keywords in its title, 30% from its location.
+      Jobs at or above the threshold go to <em>Needs review</em>. Preview a change first to see what it does
+      to the jobs that are open right now.
+    </p>
+    <form method="post" action="{{ url_for('save_search_settings') }}#search">
+      <div class="field-grid">
+        <div class="field wide {{ 'has-error' if errors.get('keywords') }}">
+          <label for="keywords">Keywords</label>
+          <textarea id="keywords" name="keywords" rows="10">{{ search.keywords }}</textarea>
+          <p class="hint">
+            One per line, matched as whole words in the job title. Optionally add a weight after a colon,
+            e.g. <span class="mono">manager: 0.5</span>; without one a keyword counts 1. Two full-weight
+            matches give the maximum title score. These are also the search terms sent to job sites that
+            only return what you search for.
+          </p>
+          {{ field_error('keywords') }}
+        </div>
+        <div class="field">
+          <label for="exclude_title_keywords">Never show titles with</label>
+          <textarea id="exclude_title_keywords" name="exclude_title_keywords" rows="5">{{ search.exclude_title_keywords }}</textarea>
+          <p class="hint">One word per line, e.g. <span class="mono">intern</span>. Matching jobs always score -1.</p>
+        </div>
+        <div class="field {{ 'has-error' if errors.get('threshold') }}">
+          <label for="threshold">Threshold</label>
+          <input id="threshold" name="threshold" value="{{ search.threshold }}" inputmode="decimal">
+          <p class="hint">Between 0 and 1. A full title match in one of your cities scores 1.0; a full title match elsewhere 0.7.</p>
+          {{ field_error('threshold') }}
+        </div>
+        <div class="field {{ 'has-error' if errors.get('center') }}">
+          <label for="center">Searching around</label>
+          <input id="center" name="center" value="{{ search.center }}">
+          {{ field_error('center') }}
+        </div>
+        <div class="field">
+          <label for="bonus_cities">Cities that count as nearby</label>
+          <textarea id="bonus_cities" name="bonus_cities" rows="5">{{ search.bonus_cities }}</textarea>
+          <p class="hint">One per line. A job in one of these gets the full location score.</p>
+        </div>
+        <div class="field">
+          <label for="home_markers">Words that mean "in my country"</label>
+          <textarea id="home_markers" name="home_markers" rows="5">{{ search.home_markers }}</textarea>
+          <p class="hint">Country and city names, one per line. These always win over the list on the right.</p>
+        </div>
+        <div class="field">
+          <label for="foreign_markers">Words that mean "abroad"</label>
+          <textarea id="foreign_markers" name="foreign_markers" rows="5">{{ search.foreign_markers }}</textarea>
+          <p class="hint">One per line. US state codes and Workday country codes are recognised automatically.</p>
+        </div>
+        <div class="field {{ 'has-error' if errors.get('outside_penalty') }}">
+          <label for="outside_penalty">Penalty for jobs abroad</label>
+          <input id="outside_penalty" name="outside_penalty" value="{{ search.outside_penalty }}" inputmode="decimal">
+          <p class="hint">0 or lower, added to the score. -2 keeps every job abroad below any threshold.</p>
+          {{ field_error('outside_penalty') }}
+        </div>
+      </div>
+      <div class="action-row">
+        <button type="submit" name="action" value="preview" class="btn">Preview changes</button>
+        <button type="submit" name="action" value="save" class="btn btn-primary">Save</button>
+        <span class="note">Saving re-scores open jobs that only a score decided on. Jobs you approved, rejected or sent keep their status.</span>
+      </div>
+    </form>
+
+    {% if preview %}
+      <div class="preview">
+        <h3>With these settings, across {{ "{:,}".format(preview.open_jobs) }} open jobs</h3>
+        {% set diff = preview.above_new - preview.above_old %}
+        <div class="preview-stats">
+          <div class="stat">
+            <div class="value">{{ "{:,}".format(preview.above_new) }}</div>
+            <div class="label">would match (now {{ "{:,}".format(preview.above_old) }})</div>
+          </div>
+          <div class="stat">
+            <div class="value delta-up">+{{ "{:,}".format(preview.gained_count) }}</div>
+            <div class="label">newly matching</div>
+          </div>
+          <div class="stat">
+            <div class="value delta-down">−{{ "{:,}".format(preview.lost_count) }}</div>
+            <div class="label">no longer matching</div>
+          </div>
+        </div>
+        <div class="preview-lists">
+          <div>
+            <h4>Newly matching</h4>
+            {% if preview.gained %}
+              <ul>
+                {% for job in preview.gained %}
+                  <li><a href="{{ url_for('job_detail', job_id=job.id) }}">{{ job.title }}</a> <span class="score">{{ "%.2f"|format(job.score) }}</span>
+                    <span class="meta">{{ job.company }}{% if job.location %} · {{ job.location }}{% endif %}</span></li>
+                {% endfor %}
+              </ul>
+            {% else %}<p class="empty">None.</p>{% endif %}
+          </div>
+          <div>
+            <h4>No longer matching</h4>
+            {% if preview.lost %}
+              <ul>
+                {% for job in preview.lost %}
+                  <li><a href="{{ url_for('job_detail', job_id=job.id) }}">{{ job.title }}</a> <span class="score">{{ "%.2f"|format(job.score) }}</span>
+                    <span class="meta">{{ job.company }}{% if job.location %} · {{ job.location }}{% endif %}</span></li>
+                {% endfor %}
+              </ul>
+            {% else %}<p class="empty">None.</p>{% endif %}
+          </div>
+        </div>
+        <p class="consequence">
+          On save, {{ "{:,}".format(preview.to_review) }} job{{ '' if preview.to_review == 1 else 's' }} that a score had rejected
+          would move into the review queue, and {{ "{:,}".format(preview.to_reject) }} waiting job{{ '' if preview.to_reject == 1 else 's' }}
+          would be set aside. The rest of the difference is jobs you've already decided on; those stay as they are.
+        </p>
+        {% if preview.many_new_reviews %}
+          <p class="warning">
+            That's a lot of new reviews at once: the next scrape run sends one Telegram approval request per job.
+            Consider a higher threshold first.
+          </p>
+        {% endif %}
+      </div>
+    {% endif %}
+  </section>
+
+  <section class="card settings-card" id="sender">
+    <h2>Your details</h2>
+    <p class="subtext">Shown on the letterhead of every downloaded letter and CV, and used to sign letters.</p>
+    <form method="post" action="{{ url_for('save_sender_settings') }}#sender">
+      <div class="field-grid">
+        <div class="field {{ 'has-error' if errors.get('name') }}">
+          <label for="name">Name</label>
+          <input id="name" name="name" value="{{ sender.name }}" autocomplete="name">
+          {{ field_error('name') }}
+        </div>
+        <div class="field {{ 'has-error' if errors.get('email') }}">
+          <label for="email">Email</label>
+          <input id="email" name="email" value="{{ sender.email }}" type="email" autocomplete="email">
+          {{ field_error('email') }}
+        </div>
+        <div class="field">
+          <label for="address">Address</label>
+          <input id="address" name="address" value="{{ sender.address }}" autocomplete="street-address">
+        </div>
+        <div class="field">
+          <label for="url">Website</label>
+          <input id="url" name="url" value="{{ sender.url }}" placeholder="www.example.com">
+        </div>
+      </div>
+      <div class="action-row">
+        <button type="submit" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card settings-card" id="letters">
+    <h2>Letter material</h2>
+    <p class="subtext">
+      What the letter writer knows about you. It picks the 2-3 projects whose tags best match each job,
+      and matches the tone of your example letter.
+      {% if dry_run %}<br>DRY_RUN is on, so letters are placeholders and no AI calls are made.{% endif %}
+    </p>
+    <form method="post" action="{{ url_for('save_letter_settings') }}#letters">
+      <div class="field-grid">
+        <div class="field wide {{ 'has-error' if errors.get('cv_en') }}">
+          <label for="cv_en">CV (English)</label>
+          <textarea id="cv_en" name="cv_en" class="prose" rows="14">{{ letters.cv_en }}</textarea>
+          {{ field_error('cv_en') }}
+        </div>
+        <div class="field wide">
+          <label for="cv_nl">CV (Dutch, optional)</label>
+          <textarea id="cv_nl" name="cv_nl" class="prose" rows="8">{{ letters.cv_nl }}</textarea>
+          <p class="hint">Used for Dutch job postings. Leave empty to use the English CV for those too.</p>
+        </div>
+        <div class="field wide">
+          <label for="example_letter">Example letter (optional)</label>
+          <textarea id="example_letter" name="example_letter" class="prose" rows="10">{{ letters.example_letter }}</textarea>
+          <p class="hint">A letter you wrote yourself. New letters copy its tone and style, not its content.</p>
+        </div>
+        <div class="field wide {{ 'has-error' if errors.get('projects') }}">
+          <label for="projects">Projects</label>
+          <textarea id="projects" name="projects" rows="16">{{ letters.projects }}</textarea>
+          <p class="hint">
+            JSON: a list of projects, each with <span class="mono">name</span>, <span class="mono">one_liner</span>,
+            <span class="mono">role</span>, <span class="mono">outcome</span>, <span class="mono">highlights</span>,
+            <span class="mono">tech_stack</span> and <span class="mono">tags</span>. Tags decide which projects
+            a letter uses. See <span class="mono">letters/projects.example.json</span>.
+          </p>
+          {{ field_error('projects') }}
+        </div>
+      </div>
+      <div class="action-row">
+        <button type="submit" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

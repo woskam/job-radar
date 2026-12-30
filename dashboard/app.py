@@ -5,6 +5,7 @@ import re
 import sqlite3
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from flask import Flask, redirect, render_template, request, send_file, url_for
 
@@ -26,13 +27,60 @@ from letters.generator import (
 )
 from letters.interview_prep import generate_interview_prep, save_interview_prep
 from letters.llm import ModelReplyError
-from matching.scorer import load_config, score_breakdown
+from matching.scorer import load_config, load_profile, rescore_open_jobs, score_breakdown
+
+from dashboard import settings as settings_store
+import letters.cv_tailor
+import letters.generator
+import letters.interview_prep
 
 DRY_RUN = os.environ.get("DRY_RUN", "true").lower() == "true"
 
 DB_PATH = Path(os.environ.get("JOB_RADAR_DB_PATH", ROOT / "db" / "job_radar.db"))
 
 app = Flask(__name__)
+
+# The dashboard has no login, so two browser-side attacks matter even on
+# 127.0.0.1, and more so now that /settings can change profile.yaml and
+# the letter material:
+# - CSRF: any website open in the same browser can make it POST a form to
+#   http://127.0.0.1:5000/... -- the browser sends it, cookies or not.
+#   Every state-changing request must carry an Origin (or, failing that, a
+#   Referer) naming this dashboard itself; browsers set those headers and
+#   a page on another site can't forge them.
+# - DNS rebinding: a site can point its own hostname at 127.0.0.1 and then
+#   read pages as "same origin". The Host header still carries that foreign
+#   name, so only hosts this dashboard is actually reached under are served.
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+LOOPBACK_ADDRS = {"127.0.0.1", "::1"}
+
+
+def _allowed_hosts() -> set[str]:
+    hosts = set(LOOPBACK_HOSTS)
+    configured = os.environ.get("DASHBOARD_HOST", "")
+    if configured and configured not in ("0.0.0.0", "::"):
+        hosts.add(configured)
+    hosts.update(h.strip() for h in os.environ.get("DASHBOARD_ALLOWED_HOSTS", "").split(",") if h.strip())
+    return hosts
+
+
+def _hostname(netloc: str) -> str:
+    # "127.0.0.1:5000" -> "127.0.0.1", "[::1]:5000" -> "::1"
+    if netloc.startswith("["):
+        return netloc[1:netloc.find("]")]
+    return netloc.rsplit(":", 1)[0] if netloc.count(":") == 1 else netloc
+
+
+@app.before_request
+def _reject_foreign_requests():
+    if _hostname(request.host) not in _allowed_hosts():
+        return "Unknown host -- see DASHBOARD_ALLOWED_HOSTS in README.md", 403
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return None
+    source = request.headers.get("Origin") or request.headers.get("Referer") or ""
+    if urlsplit(source).netloc != request.host:
+        return "Cross-site request refused", 403
+    return None
 
 # Status pill colors, from the design handoff -- extended with 'approved' and
 # 'sent', which weren't in the original handoff but do exist here, following
@@ -711,6 +759,95 @@ def _cv_filename(extension: str, variant: str) -> str:
     name = _clean_filename_part(SENDER["name"])
     suffix = " (Short)" if variant == "short" else ""
     return f"CV - {name}{suffix}.{extension}"
+
+
+def _render_settings(**overrides):
+    profile = load_profile()
+    conn = get_db()
+    sidebar_counts = _sidebar_counts(conn)
+    conn.close()
+    context = {
+        "search": settings_store.search_form_values(profile),
+        "sender": {field: (profile.get("sender") or {}).get(field, "") for field in settings_store.SENDER_FIELDS},
+        "letters": settings_store.letter_form_values(),
+        "errors": {},
+        "preview": None,
+        "saved": request.args.get("saved"),
+        "dry_run": DRY_RUN,
+        "sidebar_counts": sidebar_counts,
+    }
+    context.update(overrides)
+    return render_template("settings.html", **context)
+
+
+def _loopback_only():
+    # Settings rewrite profile.yaml and the letter material -- reachable only
+    # from this machine itself (an SSH tunnel arrives as loopback too), even
+    # if DASHBOARD_HOST exposes the rest of the dashboard on the network.
+    if request.remote_addr not in LOOPBACK_ADDRS:
+        return "Settings can only be changed from this machine itself.", 403
+    return None
+
+
+@app.route("/settings")
+def settings():
+    return _render_settings()
+
+
+@app.route("/settings/search", methods=["POST"])
+def save_search_settings():
+    if refused := _loopback_only():
+        return refused
+    form = request.form.to_dict()
+    try:
+        values = settings_store.parse_search_form(form)
+    except settings_store.SettingsError as exc:
+        return _render_settings(search=form, errors=exc.errors), 400
+
+    current = load_config()
+    if request.form.get("action") == "preview":
+        proposed = {**current, **settings_store.apply_search_values(load_profile(), values)}
+        conn = get_db()
+        result = settings_store.preview(conn, current, proposed)
+        conn.close()
+        return _render_settings(search=form, preview=result)
+
+    settings_store.save_search_values(values)
+    conn = get_db()
+    moved = rescore_open_jobs(conn, load_config())
+    conn.close()
+    return redirect(url_for("settings", saved="search", up=moved["moved_up"], down=moved["moved_down"]))
+
+
+@app.route("/settings/sender", methods=["POST"])
+def save_sender_settings():
+    if refused := _loopback_only():
+        return refused
+    form = request.form.to_dict()
+    try:
+        sender = settings_store.parse_sender_form(form)
+    except settings_store.SettingsError as exc:
+        return _render_settings(sender=form, errors=exc.errors), 400
+    settings_store.save_sender(sender)
+    # The letter modules read the sender once at import; update them in
+    # place so this running dashboard uses the new details straight away.
+    SENDER.update(sender)
+    for module in (letters.generator, letters.cv_tailor, letters.interview_prep):
+        module.SENDER_NAME = sender["name"]
+    return redirect(url_for("settings", saved="sender"))
+
+
+@app.route("/settings/letters", methods=["POST"])
+def save_letter_settings():
+    if refused := _loopback_only():
+        return refused
+    form = request.form.to_dict()
+    try:
+        values = settings_store.parse_letter_form(form)
+    except settings_store.SettingsError as exc:
+        return _render_settings(letters=form, errors=exc.errors), 400
+    settings_store.save_letter_material(values)
+    return redirect(url_for("settings", saved="letters"))
 
 
 @app.route("/cv")

@@ -113,6 +113,9 @@
         <a href="{{ url_for('cv') }}" class="{{ 'active' if request.endpoint == 'cv' else '' }}">
           <span>CV</span>
         </a>
+        <a href="{{ url_for('settings') }}" class="{{ 'active' if request.endpoint == 'settings' else '' }}">
+          <span>Settings</span>
+        </a>
       </nav>
       <div class="sidebar-hint">
         Scores above <span class="mono">0.80</span> are the strongest matches. Start there.

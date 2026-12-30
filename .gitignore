@@ -7,6 +7,11 @@ __pycache__/
 
 .env
 profile.yaml
+# The dashboard's Settings page keeps the previous version of each file it
+# rewrites (profile.yaml, your CV, projects, example letter) -- just as
+# personal as the files themselves.
+*.bak
+*.tmp
 
 db/*.db
 db/*.db-*

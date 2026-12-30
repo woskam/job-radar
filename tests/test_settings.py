@@ -1,0 +1,144 @@
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+# The dashboard reads its database path at import -- point it at a throwaway
+# one before importing it, so this test never touches db/job_radar.db.
+TMP = Path(tempfile.mkdtemp())
+os.environ["JOB_RADAR_DB_PATH"] = str(TMP / "test.db")
+
+import yaml
+
+from db.migrations import ensure_columns
+from matching.scorer import rescore_open_jobs
+
+from dashboard import settings as settings_store
+from dashboard.app import app
+
+SCHEMA_PATH = ROOT / "db" / "schema.sql"
+
+BASE_CONFIG = {
+    "companies": [],
+    "keywords": ["director", "manager"],
+    "keyword_weights": {"manager": 0.5},
+    "location": {
+        "center": "Amsterdam", "bonus_cities": ["Amsterdam"],
+        "netherlands_markers": ["netherlands", "amsterdam"], "foreign_markers": ["germany"],
+        "outside_netherlands_penalty": -2,
+    },
+    "scoring": {"threshold": 0.6, "exclude_title_keywords": ["intern"]},
+}
+
+# (title, location, status, rejected_stage)
+JOBS = [
+    ("Marketing Director", "Amsterdam", "pending_approval", None),       # you haven't decided yet: untouched
+    ("Product Manager", "Amsterdam", "rejected", "scoring"),             # 0.475 -- a score rejected it
+    ("Product Manager", "Utrecht", "rejected", "review"),                # you rejected it: untouched
+    ("Sales Director", "Berlin, Germany", "rejected", "scoring"),        # abroad, stays out
+    ("Head of Data", "Amsterdam", "scored", None),                       # 0.3 -- drops out when re-scored
+]
+
+
+def make_db(path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA_PATH.read_text())
+    ensure_columns(conn)
+    for i, (title, location, status, stage) in enumerate(JOBS):
+        conn.execute(
+            "INSERT INTO jobs (source, external_id, title, company, location, url, status, rejected_stage) "
+            "VALUES ('Acme', ?, ?, 'Acme', ?, 'https://example.com', ?, ?)",
+            (str(i), title, location, status, stage),
+        )
+    conn.commit()
+    return conn
+
+
+def test_form_round_trip():
+    form = settings_store.search_form_values({**BASE_CONFIG})
+    assert form["keywords"] == "director\nmanager: 0.5", form["keywords"]
+    values = settings_store.parse_search_form({**form, "keywords": "Director\nmanager: 0,25\n\n"})
+    assert values["keywords"] == ["Director", "manager"]
+    assert values["keyword_weights"] == {"manager": 0.25}
+    assert values["threshold"] == 0.6 and values["outside_netherlands_penalty"] == -2
+
+    try:
+        settings_store.parse_search_form({**form, "keywords": "", "threshold": "2", "center": ""})
+    except settings_store.SettingsError as exc:
+        assert set(exc.errors) == {"keywords", "threshold", "center"}, exc.errors
+    else:
+        raise AssertionError("invalid form was accepted")
+
+
+def test_save_keeps_comments():
+    profile = TMP / "profile.yaml"
+    shutil.copy(ROOT / "profile.example.yaml", profile)
+    original = profile.read_text()
+    values = settings_store.parse_search_form({
+        **settings_store.search_form_values(yaml.safe_load(original)),
+        "keywords": "head of\ndirector: 0.8", "threshold": "0.7",
+    })
+    settings_store.save_search_values(values, profile)
+    settings_store.save_sender({"name": "Sam Example", "address": "", "email": "sam@example.com", "url": "example.com"}, profile)
+    saved = profile.read_text()
+
+    original_comments = [line.strip() for line in original.splitlines() if line.strip().startswith("#")]
+    saved_comments = [line.strip() for line in saved.splitlines() if line.strip().startswith("#")]
+    assert saved_comments == original_comments, "a comment in profile.yaml was lost or moved"
+
+    data = yaml.safe_load(saved)
+    assert data["keywords"] == ["head of", "director"]
+    assert data["keyword_weights"] == {"director": 0.8}
+    assert data["scoring"]["threshold"] == 0.7
+    assert data["sender"]["name"] == "Sam Example"
+    assert (TMP / "profile.yaml.bak").exists()
+
+
+def test_preview_and_rescore():
+    conn = make_db(TMP / "rescore.db")
+    lower = {**BASE_CONFIG, "scoring": {**BASE_CONFIG["scoring"], "threshold": 0.4}}
+    result = settings_store.preview(conn, BASE_CONFIG, lower)
+    assert (result["above_old"], result["above_new"], result["gained_count"]) == (1, 2, 1), result
+    assert (result["to_review"], result["to_reject"]) == (1, 1), result
+
+    moved = rescore_open_jobs(conn, lower)
+    assert moved == {"moved_up": 1, "moved_down": 1}, moved
+    status = {r["external_id"]: (r["status"], r["rejected_stage"]) for r in conn.execute("SELECT * FROM jobs")}
+    assert status["0"] == ("pending_approval", None)
+    assert status["1"] == ("scored", None)
+    assert status["2"] == ("rejected", "review")
+    assert status["3"] == ("rejected", "scoring")
+    assert status["4"] == ("rejected", "scoring")
+
+
+def test_request_guards():
+    make_db(TMP / "test.db").close()
+    client = app.test_client()
+    assert client.get("/settings").status_code == 200
+    assert client.get("/settings", headers={"Host": "evil.example"}).status_code == 403, "DNS-rebinding host accepted"
+
+    form = {**settings_store.search_form_values(BASE_CONFIG), "action": "preview"}
+    assert client.post("/settings/search", data=form).status_code == 403, "POST without Origin accepted"
+    assert client.post("/settings/search", data=form, headers={"Origin": "https://evil.example"}).status_code == 403
+    ok = client.post("/settings/search", data=form, headers={"Origin": "http://localhost"})
+    assert ok.status_code == 200 and b"With these settings" in ok.data
+    bad = client.post("/settings/search", data={**form, "threshold": "x"}, headers={"Origin": "http://localhost"})
+    assert bad.status_code == 400 and b"must be a number" in bad.data
+    remote = client.post("/settings/search", data=form, headers={"Origin": "http://localhost"},
+                         environ_base={"REMOTE_ADDR": "192.168.1.20"})
+    assert remote.status_code == 403, "settings change from another machine accepted"
+
+
+if __name__ == "__main__":
+    test_form_round_trip()
+    test_save_keeps_comments()
+    test_preview_and_rescore()
+    test_request_guards()
+    shutil.rmtree(TMP)
+    print("Test passed")

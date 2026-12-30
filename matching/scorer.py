@@ -1,5 +1,6 @@
 import re
 import sqlite3
+from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -24,7 +25,23 @@ REMOTE_RE = re.compile(r"\bremote\b", re.IGNORECASE)
 
 
 def _remote_friendly_companies(config: dict) -> set[str]:
-    return {c["name"] for c in config.get("companies", []) if c.get("remote_friendly")}
+    # Scoring every open job (the dashboard's settings preview does ~35,000
+    # twice) would otherwise walk the whole company list once per remote job.
+    companies = config.get("companies", [])
+    cached = _REMOTE_FRIENDLY_CACHE.get(id(companies))
+    if cached is None or cached[0] is not companies:
+        cached = (companies, {c["name"] for c in companies if c.get("remote_friendly")})
+        _REMOTE_FRIENDLY_CACHE.clear()
+        _REMOTE_FRIENDLY_CACHE[id(companies)] = cached
+    return cached[1]
+
+
+_REMOTE_FRIENDLY_CACHE: dict[int, tuple[list, set[str]]] = {}
+
+
+@lru_cache(maxsize=1024)
+def _word_re(term: str) -> re.Pattern:
+    return re.compile(rf"\b{re.escape(term.lower())}\b")
 
 
 # Two structural patterns that the plain marker lists miss (no "Netherlands"/
@@ -114,7 +131,7 @@ def score_breakdown(job: dict, config: dict) -> dict:
     location = location_raw.lower()
 
     exclude_terms = config.get("scoring", {}).get("exclude_title_keywords", [])
-    if any(re.search(rf"\b{re.escape(term.lower())}\b", title) for term in exclude_terms):
+    if any(_word_re(term).search(title) for term in exclude_terms):
         return {"excluded": True, "title_score": 0.0, "location_score": 0.0, "penalty": 0.0, "total": -1.0}
 
     # Word-boundary matching (\b...\b) instead of a plain substring: needed
@@ -124,7 +141,7 @@ def score_breakdown(job: dict, config: dict) -> dict:
     weight_sum = sum(
         weights.get(kw.lower(), 1.0)
         for kw in config["keywords"]
-        if re.search(rf"\b{re.escape(kw.lower())}\b", title)
+        if _word_re(kw).search(title)
     )
     title_score = min(weight_sum / 2, 1.0)
 
@@ -156,6 +173,29 @@ def score_job(job: dict, config: dict) -> float:
     return score_breakdown(job, config)["total"]
 
 
+def _apply_score(conn: sqlite3.Connection, job_id: int, score: float, threshold: float, was_rejected: bool = False) -> bool:
+    """Sets status to 'scored' (>= threshold, goes on to an approval request)
+    or 'rejected' at stage 'scoring' (below threshold). Returns True if it
+    cleared the threshold."""
+    if score >= threshold:
+        conn.execute(
+            "UPDATE jobs SET relevance_score = ?, status = 'scored', "
+            "rejected_at = NULL, rejected_stage = NULL, rejected_reason = NULL WHERE id = ?",
+            (score, job_id),
+        )
+        return True
+    # A job that was already rejected by scoring keeps its original
+    # rejected_at -- only the score and reason follow the new settings.
+    rejected_at = "rejected_at" if was_rejected else "CURRENT_TIMESTAMP"
+    conn.execute(
+        f"UPDATE jobs SET relevance_score = ?, status = 'rejected', "
+        f"rejected_at = {rejected_at}, rejected_stage = 'scoring', "
+        f"rejected_reason = ? WHERE id = ?",
+        (score, f"score {score} below threshold {threshold}", job_id),
+    )
+    return False
+
+
 def score_jobs(conn: sqlite3.Connection, config: dict) -> int:
     """Scores every job with status 'new'. Sets status to 'scored' (>= threshold,
     goes on to letter generation) or 'rejected' (below threshold). Returns the
@@ -166,19 +206,37 @@ def score_jobs(conn: sqlite3.Connection, config: dict) -> int:
     scored_count = 0
     for job_id, title, location, source in rows:
         score = score_job({"title": title, "location": location, "source": source}, config)
-        if score >= threshold:
-            conn.execute(
-                "UPDATE jobs SET relevance_score = ?, status = 'scored' WHERE id = ?",
-                (score, job_id),
-            )
-            scored_count += 1
-        else:
-            conn.execute(
-                "UPDATE jobs SET relevance_score = ?, status = 'rejected', "
-                "rejected_at = CURRENT_TIMESTAMP, rejected_stage = 'scoring', "
-                "rejected_reason = ? WHERE id = ?",
-                (score, f"score {score} below threshold {threshold}", job_id),
-            )
+        scored_count += _apply_score(conn, job_id, score, threshold)
 
     conn.commit()
     return scored_count
+
+
+# Jobs whose status only reflects an automatic scoring decision, never one
+# of yours: not yet scored, scored but not yet sent for approval, or
+# rejected by the score alone. After a settings change (dashboard
+# /settings) only these are re-scored -- anything you approved, rejected,
+# sent or are interviewing for keeps its status.
+RESCORABLE_WHERE = (
+    "closed_at IS NULL AND (status IN ('new', 'scored') "
+    "OR (status = 'rejected' AND rejected_stage = 'scoring'))"
+)
+
+
+def rescore_open_jobs(conn: sqlite3.Connection, config: dict) -> dict:
+    """Re-scores the open jobs in RESCORABLE_WHERE with `config`. Returns how
+    many moved up into 'scored' and down into 'rejected'."""
+    threshold = config["scoring"]["threshold"]
+    rows = conn.execute(f"SELECT id, title, location, source, status FROM jobs WHERE {RESCORABLE_WHERE}").fetchall()
+
+    moved_up = moved_down = 0
+    for job_id, title, location, source, status in rows:
+        score = score_job({"title": title, "location": location, "source": source}, config)
+        passed = _apply_score(conn, job_id, score, threshold, was_rejected=status == "rejected")
+        if passed and status == "rejected":
+            moved_up += 1
+        elif not passed and status != "rejected":
+            moved_down += 1
+
+    conn.commit()
+    return {"moved_up": moved_up, "moved_down": moved_down}

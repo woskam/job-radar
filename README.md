@@ -75,11 +75,11 @@ each one by hand if you'd rather.
     sudo systemctl daemon-reload
     sudo systemctl enable --now job-radar.timer job-radar-approvals.timer
     ```
-11. Run the dashboard: `python dashboard/app.py`, open `http://localhost:5000`.
+11. Run the dashboard: `python dashboard/app.py`, open `http://localhost:5000`. Its **Settings** page edits your keywords, location, scoring, sender details and letter material (steps 3-7) in the browser, with a preview of what a change does to the jobs open right now.
 
 ## Adding your own keywords
 
-Edit `profile.yaml`'s `keywords` list. Add `keyword_weights` for any keyword that's too generic on its own (e.g. a bare "manager" matches a lot of unrelated roles) -- a weight below 1.0 stops that keyword alone from clearing the score threshold. `location.bonus_cities` controls which cities count as "home turf", and `scoring.exclude_title_keywords` always rejects a title regardless of score (useful for excluding internships, etc.).
+Use the dashboard's **Settings** page, or edit `profile.yaml`'s `keywords` list by hand. Add `keyword_weights` for any keyword that's too generic on its own (e.g. a bare "manager" matches a lot of unrelated roles) -- a weight below 1.0 stops that keyword alone from clearing the score threshold. `location.bonus_cities` controls which cities count as "home turf", and `scoring.exclude_title_keywords` always rejects a title regardless of score (useful for excluding internships, etc.).
 
 ## Adding a new company
 
@@ -148,6 +148,8 @@ breaks the scrape cycle. Leave both unset to never push anywhere.
   ssh -L 5000:localhost:5000 pi@raspberrypi.local
   # then open http://localhost:5000 on your laptop
   ```
+  The dashboard refuses form posts that don't come from its own pages (CSRF), and requests addressed to any host name other than `localhost`/`127.0.0.1`/`::1` and `DASHBOARD_HOST` (DNS rebinding). If you reach it under another name, e.g. through a reverse proxy, add that name to `DASHBOARD_ALLOWED_HOSTS` (comma-separated). The Settings page only accepts changes from the machine itself (an SSH tunnel counts), whatever `DASHBOARD_HOST` is.
+
   Only set `DASHBOARD_HOST=0.0.0.0` in `.env` if you've added a login first -- with no auth, that puts your CV, every draft letter, and every interview briefing on your local network, plus `FLASK_DEBUG=1`'s interactive debugger (which executes arbitrary Python for anyone who can reach an error page) if you also turned that on.
 - Never commit `.env`, `profile.yaml`, your CV (`cv.txt`/`cv_nl.txt`/`cv_short.yaml`/`cv_short_nl.yaml`), or `letters/projects.json` -- see `.gitignore`.
 
