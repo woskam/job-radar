@@ -48,9 +48,10 @@ LETTER_FILES = {
 class SettingsError(ValueError):
     """One or more form fields can't be saved; .errors maps field -> message."""
 
-    def __init__(self, errors: dict[str, str]):
+    def __init__(self, errors: dict[str, str], entered=None):
         super().__init__("; ".join(errors.values()))
         self.errors = errors
+        self.entered = entered  # what was filled in, to show the form again with it
 
 
 def _yaml() -> YAML:
@@ -295,25 +296,13 @@ def save_sender(sender: dict, path: Path = PROFILE_PATH) -> None:
 # --- letter material ------------------------------------------------------
 
 def letter_form_values() -> dict:
-    values = {key: path.read_text() if path.exists() else "" for key, path in LETTER_FILES.items()}
-    values["projects"] = PROJECTS_PATH.read_text() if PROJECTS_PATH.exists() else "[]"
-    return values
+    return {key: path.read_text() if path.exists() else "" for key, path in LETTER_FILES.items()}
 
 
 def parse_letter_form(form: dict) -> dict:
-    values = {key: form.get(key, "").replace("\r\n", "\n").strip() for key in (*LETTER_FILES, "projects")}
-    errors = {}
+    values = {key: form.get(key, "").replace("\r\n", "\n").strip() for key in LETTER_FILES}
     if not values["cv_en"]:
-        errors["cv_en"] = "The letter generator needs your CV -- this can't be empty."
-    try:
-        projects = json.loads(values["projects"] or "[]")
-        if not isinstance(projects, list) or not all(isinstance(p, dict) and p.get("name") for p in projects):
-            errors["projects"] = 'Projects must be a list of objects that each have at least a "name".'
-    except json.JSONDecodeError as exc:
-        errors["projects"] = f"Projects isn't valid JSON: {exc.msg} (line {exc.lineno}, column {exc.colno})."
-    if errors:
-        raise SettingsError(errors)
-    values["projects"] = json.dumps(projects, indent=2, ensure_ascii=False)
+        raise SettingsError({"cv_en": "The letter generator needs your CV -- this can't be empty."})
     return values
 
 
@@ -324,8 +313,98 @@ def save_letter_material(values: dict) -> None:
             continue  # optional file (Dutch CV, example letter) left empty
         _backup(path)
         path.write_text(text + "\n" if text else "")
+    if not PROJECTS_PATH.exists():
+        PROJECTS_PATH.write_text("[]\n")  # the letter writer expects the file
+
+
+# --- projects (letters/projects.json) ---------------------------------------
+# Edited as one card per project. Field names are p-<n>-<field>; <n> only
+# keeps a card's fields together (new cards get the next free number).
+
+PROJECT_TEXT_FIELDS = ("name", "one_liner", "role", "outcome")
+PROJECT_LIST_FIELDS = {"highlights": "lines", "tech_stack": "commas", "tags": "commas"}
+_PROJECT_FIELD = re.compile(r"^p-(\d+)-([a-z_]+)$")
+
+
+def load_project_list() -> list[dict]:
+    try:
+        projects = json.loads(PROJECTS_PATH.read_text()) if PROJECTS_PATH.exists() else []
+    except json.JSONDecodeError:
+        return []
+    return [p for p in projects if isinstance(p, dict)]
+
+
+def project_form_values() -> list[dict]:
+    """The cards as shown: list fields as the text they're edited as."""
+    cards = []
+    for project in load_project_list():
+        card = {field: str(project.get(field) or "") for field in ("id", *PROJECT_TEXT_FIELDS)}
+        card["highlights"] = "\n".join(project.get("highlights") or [])
+        card["tech_stack"] = ", ".join(project.get("tech_stack") or [])
+        card["tags"] = ", ".join(project.get("tags") or [])
+        cards.append(card)
+    return cards
+
+
+def _split_commas(text: str) -> list[str]:
+    """Commas and line breaks separate items -- except a comma inside
+    brackets: "Supabase (DB, auth, storage)" is one item."""
+    items, current, depth = [], "", 0
+    for char in text:
+        depth += char in "([{"
+        depth -= char in ")]}" and depth > 0
+        if (char == "," and depth == 0) or char == "\n":
+            items.append(current)
+            current = ""
+        else:
+            current += char
+    return items + [current]
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "project"
+
+
+def parse_projects_form(form) -> tuple[list[dict], list[dict]]:
+    """-> (projects to save, the cards as entered -- to show again on an
+    error). Cards marked for removal, or left completely empty, are dropped.
+    Fields this form doesn't know about survive, matched by id."""
+    numbers = sorted({int(m.group(1)) for key in form.keys() if (m := _PROJECT_FIELD.match(key))})
+    existing = {p.get("id"): p for p in load_project_list()}
+    errors, cards, projects, used_ids = {}, [], [], set()
+    for n in numbers:
+        get = lambda field: (form.get(f"p-{n}-{field}") or "").replace("\r\n", "\n").strip()
+        card = {field: get(field) for field in ("id", *PROJECT_TEXT_FIELDS, *PROJECT_LIST_FIELDS)}
+        card["n"] = n
+        removed = bool(form.get(f"p-{n}-remove"))
+        card["removed"] = removed
+        cards.append(card)
+        if removed or not any(card[f] for f in (*PROJECT_TEXT_FIELDS, *PROJECT_LIST_FIELDS)):
+            continue
+        if not card["name"]:
+            errors[f"p-{n}-name"] = "Give the project a name (or remove it)."
+            continue
+        project_id = card["id"] or _slug(card["name"])
+        base, i = project_id, 2
+        while project_id in used_ids:
+            project_id, i = f"{base}-{i}", i + 1
+        used_ids.add(project_id)
+        project = dict(existing.get(card["id"]) or {})
+        project.update({"id": project_id, **{f: card[f] for f in PROJECT_TEXT_FIELDS}})
+        for field, how in PROJECT_LIST_FIELDS.items():
+            parts = card[field].splitlines() if how == "lines" else _split_commas(card[field])
+            project[field] = [x.strip(" -•\t") for x in parts if x.strip(" -•\t")]
+        projects.append(project)
+    if errors:
+        raise SettingsError(errors, entered=cards)
+    return projects, cards
+
+
+def save_projects(projects: list[dict]) -> None:
     _backup(PROJECTS_PATH)
-    PROJECTS_PATH.write_text(values["projects"] + "\n")
+    tmp = PROJECTS_PATH.with_name(PROJECTS_PATH.name + ".tmp")
+    tmp.write_text(json.dumps(projects, indent=2, ensure_ascii=False) + "\n")
+    tmp.replace(PROJECTS_PATH)
 
 
 # --- letter style (profile.yaml's `letter:` section) -----------------------

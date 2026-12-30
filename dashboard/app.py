@@ -943,6 +943,7 @@ def _settings_context(**overrides) -> dict:
         "search": settings_store.search_form_values(profile),
         "sender": {field: (profile.get("sender") or {}).get(field, "") for field in settings_store.SENDER_FIELDS},
         "letters": settings_store.letter_form_values(),
+        "projects": settings_store.project_form_values(),
         "style": settings_store.style_form_values(profile),
         "style_choices": {
             "language": letter_style.LANGUAGE_CHOICES,
@@ -1094,6 +1095,18 @@ def save_letter_settings():
     return redirect(url_for("settings", saved="letters"))
 
 
+@app.route("/settings/projects", methods=["POST"])
+def save_project_settings():
+    if refused := _loopback_only():
+        return refused
+    try:
+        projects, _ = settings_store.parse_projects_form(request.form)
+    except settings_store.SettingsError as exc:
+        return _render_settings(projects=exc.entered, errors=exc.errors), 400
+    settings_store.save_projects(projects)
+    return redirect(url_for("settings", saved="projects", count=len(projects)) + "#projects")
+
+
 @app.route("/settings/ai", methods=["POST"])
 def save_ai_settings():
     if refused := _loopback_only():
@@ -1163,7 +1176,13 @@ def setup(step: str = SETUP_STEPS[0]):
             rescore_open_jobs(conn, load_config())
             conn.close()
         elif step == "cv":
-            settings_store.save_letter_material(settings_store.parse_letter_form(form))
+            letter_values = settings_store.parse_letter_form(form)
+            try:
+                projects, _ = settings_store.parse_projects_form(request.form)
+            except settings_store.SettingsError as exc:
+                return _render_setup(step, status=400, errors=exc.errors, letters=form, projects=exc.entered)
+            settings_store.save_letter_material(letter_values)
+            settings_store.save_projects(projects)
         elif step == "ai":
             values = settings_store.parse_ai_form(form)
             if form.get("action") == "test":

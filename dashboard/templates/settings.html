@@ -20,6 +20,7 @@
     <a href="#sender">Your details</a>
     <a href="#style">Letter style</a>
     <a href="#letters">Letter material</a>
+    <a href="#projects">Projects</a>
     <a href="#ai">AI model</a>
     <a href="#telegram">Telegram</a>
   </nav>
@@ -43,6 +44,8 @@
     <div class="flash flash-ok">AI settings saved. The next letter is written with them.</div>
   {% elif saved == "telegram" %}
     <div class="flash flash-ok">Telegram settings saved. The next scrape and approval runs use them.</div>
+  {% elif saved == "projects" %}
+    <div class="flash flash-ok">Projects saved ({{ request.args.get('count', '') }}). The next letter picks from them.</div>
   {% elif saved == "letters" %}
     <div class="flash flash-ok">Letter material saved. It's used for the next letter that gets written.</div>
   {% endif %}
@@ -152,13 +155,26 @@
   <section class="card settings-card" id="letters">
     <h2>Letter material</h2>
     <p class="subtext">
-      What the letter writer knows about you. It picks the 2-3 projects whose tags best match each job,
-      and matches the tone of your example letter.
+      What the letter writer knows about you: your CV, and an example letter whose tone it matches.
     </p>
     <form method="post" action="{{ url_for('save_letter_settings') }}#letters">
       {{ parts.letter_fields() }}
       <div class="action-row">
         <button type="submit" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card settings-card" id="projects">
+    <h2>Projects</h2>
+    <p class="subtext">
+      The evidence your letters quote. Click a project to edit it. The more concrete the outcome and
+      highlights, the better the letters: they only use what's written here and in your CV.
+    </p>
+    <form method="post" action="{{ url_for('save_project_settings') }}#projects">
+      {{ parts.project_fields() }}
+      <div class="action-row">
+        <button type="submit" class="btn btn-primary">Save projects</button>
       </div>
     </form>
   </section>

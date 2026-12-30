@@ -75,6 +75,9 @@
     </p>
     <form method="post" action="{{ url_for('setup', step='cv') }}" class="card settings-card">
       {{ parts.letter_fields() }}
+      <h2 style="margin-top:26px;">Projects <span style="font-weight:500; font-size:13px; color:var(--muted);">(optional)</span></h2>
+      <p class="subtext" style="margin:0 0 14px;">Things you built or led, with what came of them. Letters quote them as evidence.</p>
+      {{ parts.project_fields() }}
       <div class="action-row"><button type="submit" class="btn btn-primary">Continue</button></div>
     </form>
 
