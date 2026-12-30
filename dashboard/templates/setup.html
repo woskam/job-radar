@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% import "_settings_parts.html" as parts with context %}
+{% block title %}Set up — Job Radar{% endblock %}
+
+{% block extra_style %}
+{{ parts.styles() }}
+  .main { display: flex; justify-content: center; }
+  .setup-wrap { width: 100%; max-width: 760px; display: flex; flex-direction: column; gap: 20px; }
+  .setup-brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; }
+  .setup-brand .mark { width: 26px; height: 26px; border-radius: 8px; background: var(--logo); }
+  .setup-progress { display: flex; gap: 6px; }
+  .setup-progress span { flex: 1; height: 4px; border-radius: 99px; background: var(--track); }
+  .setup-progress span.done { background: var(--accent-bar); }
+  .setup-step { font-size: 12.5px; color: var(--muted); }
+  .setup-wrap h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.025em; }
+  .setup-lead { margin: -8px 0 0; font-size: 14.5px; color: var(--text-body); line-height: 1.6; }
+  .setup-nav { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .setup-nav .left { display: flex; gap: 8px; flex-wrap: wrap; }
+  .link-btn { background: none; border: none; padding: 0; font-size: 13px; color: var(--muted); cursor: pointer; text-decoration: underline; }
+  .done-list { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.7; color: var(--text-body-2); }
+  .done-list code, .setup-wrap code { font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 6px; padding: 1px 5px; }
+  .skip-all { font-size: 12.5px; color: var(--muted-2); text-align: center; }
+  .skip-all a { text-decoration: underline; }
+{% endblock %}
+
+{% block sidebar %}{% endblock %}
+
+{% block content %}
+<div class="setup-wrap">
+  <div class="setup-brand"><div class="mark"></div>Job Radar</div>
+  <div class="setup-progress" aria-hidden="true">
+    {% for s in steps %}<span class="{{ 'done' if loop.index <= step_number }}"></span>{% endfor %}
+  </div>
+  <div class="setup-step">Step {{ step_number }} of {{ steps|length }}</div>
+
+  {% if errors %}
+    <div class="flash flash-error">Fix the field{{ '' if errors|length == 1 else 's' }} marked below to continue.</div>
+  {% endif %}
+
+  {% if step == "details" %}
+    <h1>Welcome. Let's set you up.</h1>
+    <p class="setup-lead">
+      Job Radar checks the job boards of hundreds of companies for roles that fit you, ranks them, and drafts a cover letter
+      for the ones you approve. Nothing is ever sent for you: you review every letter and send it yourself.
+      This takes about five minutes; you can change all of it later under Settings.
+    </p>
+    {% if created_files %}
+      <p class="setup-lead" style="font-size:13px; color:var(--muted);">
+        Created {{ created_files|join(' and ') }} from the templates. They stay on this machine and are never committed.
+      </p>
+    {% endif %}
+    <form method="post" action="{{ url_for('setup', step='details') }}" class="card settings-card">
+      <h2>About you</h2>
+      <p class="subtext">Goes on the letterhead of your letters and CV, and signs your letters.</p>
+      {{ parts.sender_fields() }}
+      <div class="action-row"><button type="submit" class="btn btn-primary">Continue</button></div>
+    </form>
+
+  {% elif step == "search" %}
+    <h1>What are you looking for?</h1>
+    <p class="setup-lead">
+      Every job gets a score from its title and location. Those at or above the threshold come to you for review.
+      Start broad; once jobs come in, Settings shows you what a change would do before you save it.
+    </p>
+    <form method="post" action="{{ url_for('setup', step='search') }}" class="card settings-card">
+      {{ parts.search_fields() }}
+      <div class="action-row"><button type="submit" class="btn btn-primary">Continue</button></div>
+    </form>
+
+  {% elif step == "cv" %}
+    <h1>Your CV and projects</h1>
+    <p class="setup-lead">
+      Letters are written from what's here and nothing else, so the more concrete it is, the better they get.
+      Paste your CV as plain text. Projects are optional now; they're what letters quote as evidence.
+    </p>
+    <form method="post" action="{{ url_for('setup', step='cv') }}" class="card settings-card">
+      {{ parts.letter_fields() }}
+      <div class="action-row"><button type="submit" class="btn btn-primary">Continue</button></div>
+    </form>
+
+  {% elif step == "ai" %}
+    <h1>Which AI writes your letters?</h1>
+    <p class="setup-lead">
+      Optional for now. Without it Job Radar still finds and ranks jobs; letters are then placeholders until you add a model here or under Settings.
+    </p>
+    <form method="post" action="{{ url_for('setup', step='ai') }}" class="card settings-card">
+      {{ parts.ai_banner() }}
+      {{ parts.ai_fields() }}
+      <div class="action-row">
+        <button type="submit" name="action" value="test" class="btn">Test connection</button>
+        <button type="submit" name="action" value="save" class="btn btn-primary">Save and continue</button>
+        <button type="submit" name="action" value="skip_step" class="link-btn">Skip for now</button>
+      </div>
+      {{ parts.ai_result() }}
+    </form>
+
+  {% elif step == "telegram" %}
+    <h1>Get matches on your phone</h1>
+    <p class="setup-lead">
+      Optional. With a Telegram bot, each new match arrives on your phone with Approve/Reject buttons, and finished letters come back the same way.
+      Without it you do all of this here in the dashboard.
+    </p>
+    <form method="post" action="{{ url_for('setup', step='telegram') }}" class="card settings-card">
+      {{ parts.telegram_fields() }}
+      <div class="action-row">
+        <button type="submit" name="action" value="find_chat" class="btn">Find my chat ID</button>
+        <button type="submit" name="action" value="test" class="btn">Check</button>
+        <button type="submit" name="action" value="save" class="btn btn-primary">Save and continue</button>
+        <button type="submit" name="action" value="skip_step" class="link-btn">Skip for now</button>
+      </div>
+      {{ parts.telegram_result() }}
+    </form>
+
+  {% elif step == "done" %}
+    <h1>You're set up.</h1>
+    <div class="card settings-card">
+      <h2>What happens next</h2>
+      <ul class="done-list">
+        {% if dry_run %}
+          <li><strong>Safe mode is on</strong> (<code>DRY_RUN=true</code> in <code>.env</code>): no AI calls are paid for and no Telegram messages are sent.
+            Set it to <code>false</code> when you want real letters.</li>
+        {% endif %}
+        {% if not scrape_live %}
+          <li><strong>Live scraping is off</strong> (<code>SCRAPE_LIVE=false</code>): runs use built-in sample jobs.
+            Set it to <code>true</code> in <code>.env</code> to search the real job boards.</li>
+        {% endif %}
+        <li>Run a search with <code>./run.sh</code>, and process approvals and letters with <code>./run_approvals.sh</code> --
+          or install the systemd timers from <code>README.md</code> so both run on their own.</li>
+        <li>Everything you entered can be changed under <strong>Settings</strong>.</li>
+      </ul>
+      <div class="action-row"><a href="{{ url_for('index') }}" class="btn btn-primary">Go to the dashboard</a></div>
+    </div>
+  {% endif %}
+
+  {% if step != "done" %}
+    <p class="skip-all"><a href="{{ url_for('setup_skip') }}">Look around first</a> -- setup comes back until your name and CV are in.</p>
+  {% endif %}
+</div>
+{{ parts.script() }}
+{% endblock %}

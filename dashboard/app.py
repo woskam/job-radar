@@ -13,6 +13,13 @@ from flask import Flask, redirect, render_template, request, send_file, url_for
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+# A fresh install has no profile.yaml/.env yet, and the letter modules
+# imported below read profile.yaml at import -- create both from their
+# templates first; needs_setup() then sends you through /setup.
+from dashboard.first_run import ensure_config_files, needs_setup
+
+FIRST_RUN_CREATED = ensure_config_files()
+
 # Same .env as scheduler.py and approval_worker.py -- before this, the
 # dashboard only saw DRY_RUN/API keys exported in its own shell, so it
 # silently ran in DRY_RUN (mock letters) even with DRY_RUN=false in .env.
@@ -44,6 +51,7 @@ from letters import llm
 DRY_RUN = os.environ.get("DRY_RUN", "true").lower() == "true"
 
 DB_PATH = Path(os.environ.get("JOB_RADAR_DB_PATH", ROOT / "db" / "job_radar.db"))
+SCHEMA_PATH = ROOT / "db" / "schema.sql"
 
 app = Flask(__name__)
 
@@ -88,6 +96,22 @@ def _reject_foreign_requests():
     if urlsplit(source).netloc != request.host:
         return "Cross-site request refused", 403
     return None
+
+
+SETUP_STEPS = ["details", "search", "cv", "ai", "telegram", "done"]
+SETUP_SKIP_COOKIE = "setup_skipped"
+
+
+@app.before_request
+def _send_to_setup():
+    # Until your own name and CV are in, every page leads to the setup --
+    # unless you chose to look around first (a plain cookie; nothing
+    # security-relevant hangs on it).
+    if request.method != "GET" or request.endpoint in (None, "static") or (request.endpoint or "").startswith("setup"):
+        return None
+    if request.cookies.get(SETUP_SKIP_COOKIE) or not needs_setup(load_profile()):
+        return None
+    return redirect(url_for("setup", step=SETUP_STEPS[0]))
 
 # Status pill colors, from the design handoff -- extended with 'approved' and
 # 'sent', which weren't in the original handoff but do exist here, following
@@ -172,6 +196,9 @@ def _normalize_city(location: str) -> str:
 def get_db() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    # Same as scheduler.py's get_db: on a fresh install the dashboard is
+    # usually started before the first scrape run has created the tables.
+    conn.executescript(SCHEMA_PATH.read_text())
     ensure_columns(conn)
     return conn
 
@@ -768,7 +795,7 @@ def _cv_filename(extension: str, variant: str) -> str:
     return f"CV - {name}{suffix}.{extension}"
 
 
-def _render_settings(**overrides):
+def _settings_context(**overrides) -> dict:
     profile = load_profile()
     conn = get_db()
     sidebar_counts = _sidebar_counts(conn)
@@ -782,6 +809,8 @@ def _render_settings(**overrides):
         "anthropic_models": llm.ANTHROPIC_MODELS,
         "letter_cost": settings_store.letter_cost_estimate(),
         "ai_check": None,
+        "telegram": settings_store.telegram_form_values(),
+        "telegram_check": None,
         "errors": {},
         "preview": None,
         "saved": request.args.get("saved"),
@@ -789,7 +818,55 @@ def _render_settings(**overrides):
         "sidebar_counts": sidebar_counts,
     }
     context.update(overrides)
-    return render_template("settings.html", **context)
+    return context
+
+
+def _render_settings(**overrides):
+    return render_template("settings.html", **_settings_context(**overrides))
+
+
+def _check_ai(values: dict) -> dict:
+    """Runs llm.check_connection() against settings as entered, before
+    they're saved: applied to this process for the duration only."""
+    previous = {key: os.environ.get(key) for key in values}
+    os.environ.update(values)
+    try:
+        return {"ok": True, "message": llm.check_connection()}
+    except llm.ConnectionCheckError as exc:
+        return {"ok": False, "message": str(exc)}
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _ai_form_shown(form: dict) -> dict:
+    # The form never contains a stored key, so re-rendering it after an
+    # error or a test keeps the browser's copy of the fields minus the keys.
+    return {**settings_store.ai_form_values(), **{k: v for k, v in form.items() if not k.endswith("_api_key")}}
+
+
+def _telegram_check(form: dict, values: dict) -> dict:
+    token = values.get("TELEGRAM_BOT_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    if form.get("action") == "find_chat":
+        return settings_store.find_telegram_chats(token)
+    return settings_store.check_telegram(token, values["TELEGRAM_CHAT_ID"])
+
+
+def _apply_sender(sender: dict) -> None:
+    settings_store.save_sender(sender)
+    # The letter modules read the sender once at import; update them in
+    # place so this running dashboard uses the new details straight away.
+    SENDER.update(sender)
+    for module in (letters.generator, letters.cv_tailor, letters.interview_prep):
+        module.SENDER_NAME = sender["name"]
+
+
+def _save_env_values(values: dict) -> None:
+    settings_store.save_env(values)
+    os.environ.update(values)  # this dashboard uses them right away; the timers' runs read .env
 
 
 def _loopback_only():
@@ -840,12 +917,7 @@ def save_sender_settings():
         sender = settings_store.parse_sender_form(form)
     except settings_store.SettingsError as exc:
         return _render_settings(sender=form, errors=exc.errors), 400
-    settings_store.save_sender(sender)
-    # The letter modules read the sender once at import; update them in
-    # place so this running dashboard uses the new details straight away.
-    SENDER.update(sender)
-    for module in (letters.generator, letters.cv_tailor, letters.interview_prep):
-        module.SENDER_NAME = sender["name"]
+    _apply_sender(sender)
     return redirect(url_for("settings", saved="sender"))
 
 
@@ -867,34 +939,100 @@ def save_ai_settings():
     if refused := _loopback_only():
         return refused
     form = request.form.to_dict()
-    # The form never contains a stored key, so re-rendering it after an
-    # error or a test keeps the browser's copy of the fields minus the keys.
-    shown = {**settings_store.ai_form_values(), **{k: v for k, v in form.items() if not k.endswith("_api_key")}}
+    shown = _ai_form_shown(form)
     try:
         values = settings_store.parse_ai_form(form)
     except settings_store.SettingsError as exc:
         return _render_settings(ai=shown, errors=exc.errors), 400
-
-    if request.form.get("action") == "test":
-        # Check the settings as entered, before saving them: apply them to
-        # this process for the duration of the check only.
-        previous = {key: os.environ.get(key) for key in values}
-        os.environ.update(values)
-        try:
-            check = {"ok": True, "message": llm.check_connection()}
-        except llm.ConnectionCheckError as exc:
-            check = {"ok": False, "message": str(exc)}
-        finally:
-            for key, value in previous.items():
-                if value is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = value
-        return _render_settings(ai=shown, ai_check=check)
-
-    settings_store.save_env(values)
-    os.environ.update(values)  # this dashboard uses them right away; the timers' runs read .env
+    if form.get("action") == "test":
+        return _render_settings(ai=shown, ai_check=_check_ai(values))
+    _save_env_values(values)
     return redirect(url_for("settings", saved="ai") + "#ai")
+
+
+@app.route("/settings/telegram", methods=["POST"])
+def save_telegram_settings():
+    if refused := _loopback_only():
+        return refused
+    form = request.form.to_dict()
+    shown = {**settings_store.telegram_form_values(), "chat_id": form.get("telegram_chat_id", "")}
+    try:
+        values = settings_store.parse_telegram_form(form)
+    except settings_store.SettingsError as exc:
+        return _render_settings(telegram=shown, errors=exc.errors), 400
+    if form.get("action") in ("test", "find_chat"):
+        return _render_settings(telegram=shown, telegram_check=_telegram_check(form, values))
+    _save_env_values(values)
+    return redirect(url_for("settings", saved="telegram") + "#telegram")
+
+
+# --- first-run setup --------------------------------------------------------
+# The same forms as /settings, one at a time. Each step saves through the
+# same settings_store functions, so setup and Settings can't drift apart.
+
+def _render_setup(step: str, status: int = 200, **overrides):
+    context = _settings_context(**overrides)
+    context.update(step=step, steps=SETUP_STEPS, step_number=SETUP_STEPS.index(step) + 1,
+                   created_files=FIRST_RUN_CREATED, scrape_live=os.environ.get("SCRAPE_LIVE", "false").lower() == "true")
+    return render_template("setup.html", **context), status
+
+
+def _next_step(step: str):
+    return redirect(url_for("setup", step=SETUP_STEPS[SETUP_STEPS.index(step) + 1]))
+
+
+@app.route("/setup")
+@app.route("/setup/<step>", methods=["GET", "POST"])
+def setup(step: str = SETUP_STEPS[0]):
+    if step not in SETUP_STEPS:
+        return redirect(url_for("setup"))
+    if request.method == "GET":
+        return _render_setup(step)
+    if refused := _loopback_only():
+        return refused
+
+    form = request.form.to_dict()
+    if form.get("action") == "skip_step":
+        return _next_step(step)
+    try:
+        if step == "details":
+            _apply_sender(settings_store.parse_sender_form(form))
+        elif step == "search":
+            settings_store.save_search_values(settings_store.parse_search_form(form))
+            conn = get_db()
+            rescore_open_jobs(conn, load_config())
+            conn.close()
+        elif step == "cv":
+            settings_store.save_letter_material(settings_store.parse_letter_form(form))
+        elif step == "ai":
+            values = settings_store.parse_ai_form(form)
+            if form.get("action") == "test":
+                return _render_setup(step, ai=_ai_form_shown(form), ai_check=_check_ai(values))
+            _save_env_values(values)
+        elif step == "telegram":
+            values = settings_store.parse_telegram_form(form)
+            shown = {**settings_store.telegram_form_values(), "chat_id": form.get("telegram_chat_id", "")}
+            if form.get("action") in ("test", "find_chat"):
+                return _render_setup(step, telegram=shown, telegram_check=_telegram_check(form, values))
+            _save_env_values(values)
+    except settings_store.SettingsError as exc:
+        shown = {
+            "details": ("sender", form),
+            "search": ("search", form),
+            "cv": ("letters", form),
+            "ai": ("ai", _ai_form_shown(form)),
+            "telegram": ("telegram", {**settings_store.telegram_form_values(), "chat_id": form.get("telegram_chat_id", "")}),
+        }.get(step)
+        overrides = {shown[0]: shown[1]} if shown else {}
+        return _render_setup(step, status=400, errors=exc.errors, **overrides)
+    return _next_step(step)
+
+
+@app.route("/setup/skip")
+def setup_skip():
+    response = redirect(url_for("index"))
+    response.set_cookie(SETUP_SKIP_COOKIE, "1", max_age=60 * 60 * 24 * 30, samesite="Lax")
+    return response
 
 
 @app.route("/cv")

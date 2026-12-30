@@ -166,11 +166,84 @@ def test_ai_settings():
     assert "sk-ant-secret-never-shown" not in page and "…9999" in page
 
 
+def test_first_run(tmp: Path = TMP / "fresh"):
+    from dashboard import first_run
+
+    tmp.mkdir()
+    (tmp / "profile.example.yaml").write_text("sender:\n  name: Your Name\n")
+    (tmp / ".env.example").write_text("DRY_RUN=true\n")
+    (tmp / "cv.example.txt").write_text("Example CV\n")
+    paths = {"PROFILE_PATH": tmp / "profile.yaml", "PROFILE_TEMPLATE": tmp / "profile.example.yaml",
+             "ENV_PATH": tmp / ".env", "ENV_TEMPLATE": tmp / ".env.example",
+             "CV_PATH": tmp / "cv.txt", "CV_TEMPLATE": tmp / "cv.example.txt"}
+    saved = {name: getattr(first_run, name) for name in paths}
+    for name, path in paths.items():
+        setattr(first_run, name, path)
+    try:
+        assert first_run.ensure_config_files() == ["profile.yaml", ".env"]
+        assert (tmp / ".env").stat().st_mode & 0o777 == 0o600
+        (tmp / ".env").write_text("DRY_RUN=false\n")
+        assert first_run.ensure_config_files() == []  # never overwrites
+        assert (tmp / ".env").read_text() == "DRY_RUN=false\n"
+
+        assert first_run.needs_setup({"sender": {"name": "Your Name"}})
+        assert first_run.needs_setup({"sender": {"name": "Sam"}})  # no CV yet
+        (tmp / "cv.txt").write_text("Example CV\n")
+        assert first_run.needs_setup({"sender": {"name": "Sam"}})  # still the example
+        (tmp / "cv.txt").write_text("Sam, product lead\n")
+        assert not first_run.needs_setup({"sender": {"name": "Sam"}})
+    finally:
+        for name, value in saved.items():
+            setattr(first_run, name, value)
+
+
+def test_setup_redirect():
+    import dashboard.app as dashboard_app
+
+    client = app.test_client()
+    real = dashboard_app.needs_setup
+    dashboard_app.needs_setup = lambda profile: True
+    try:
+        response = client.get("/")
+        assert response.status_code == 302 and response.headers["Location"].endswith("/setup/details")
+        for step in dashboard_app.SETUP_STEPS:
+            page = client.get(f"/setup/{step}")
+            assert page.status_code == 200, step
+            assert 'class="sidebar"' not in page.get_data(as_text=True), step
+        assert client.get("/static/does-not-exist.css").status_code == 404  # static isn't redirected
+        # A step that's skipped saves nothing and moves on.
+        response = client.post("/setup/ai", data={"action": "skip_step"}, headers={"Origin": "http://localhost"})
+        assert response.headers["Location"].endswith("/setup/telegram")
+        # "Look around first" sets a cookie that stops the redirect.
+        client.get("/setup/skip")
+        assert client.get("/").status_code == 200
+    finally:
+        dashboard_app.needs_setup = real
+    assert app.test_client().get("/").status_code == 200  # configured: no redirect
+
+
+def test_telegram_settings():
+    os.environ["TELEGRAM_BOT_TOKEN"] = "123456:stored-token-never-shown-ABCD"
+    values = settings_store.parse_telegram_form({"telegram_bot_token": "", "telegram_chat_id": "42"})
+    assert values == {"TELEGRAM_CHAT_ID": "42"}, values  # empty token field keeps the stored one
+    try:
+        settings_store.parse_telegram_form({"telegram_bot_token": "not a token", "telegram_chat_id": "x"})
+    except settings_store.SettingsError as exc:
+        assert "telegram_bot_token" in exc.errors, exc.errors
+    else:
+        raise AssertionError("a malformed token was accepted")
+    page = app.test_client().get("/settings").get_data(as_text=True)
+    assert "stored-token-never-shown" not in page and "…ABCD" in page
+
+
 if __name__ == "__main__":
     test_form_round_trip()
     test_save_keeps_comments()
     test_preview_and_rescore()
     test_request_guards()
     test_ai_settings()
+    test_first_run()
+    test_setup_redirect()
+    test_telegram_settings()
     shutil.rmtree(TMP)
     print("Test passed")

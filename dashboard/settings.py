@@ -23,6 +23,7 @@ from ruamel.yaml.scalarstring import ScalarString
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import requests
 from dotenv import dotenv_values
 
 from letters import llm
@@ -481,3 +482,87 @@ def letter_cost_estimate() -> dict | None:
     if cost is None:
         return None
     return {"cost": cost, "input_tokens": input_tokens, "output_tokens": TYPICAL_OUTPUT_TOKENS}
+
+
+# --- Telegram (.env) ------------------------------------------------------
+
+TELEGRAM_API = "https://api.telegram.org/bot{token}/{method}"
+_TELEGRAM_TOKEN_RE = re.compile(r"^\d+:[A-Za-z0-9_-]{20,}$")
+
+
+def telegram_form_values() -> dict:
+    env = {**dotenv_values(ENV_PATH), **{k: os.environ[k] for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID") if k in os.environ}}
+    token = env.get("TELEGRAM_BOT_TOKEN") or ""
+    return {"token_hint": f"…{token[-4:]}" if token else "", "chat_id": env.get("TELEGRAM_CHAT_ID") or ""}
+
+
+def parse_telegram_form(form: dict) -> dict:
+    """An empty token field keeps the stored token, as with the AI keys."""
+    errors, values = {}, {}
+    token = form.get("telegram_bot_token", "").strip()
+    if token:
+        if not _TELEGRAM_TOKEN_RE.match(token):
+            errors["telegram_bot_token"] = "That doesn't look like a bot token (digits, a colon, then letters and digits)."
+        values["TELEGRAM_BOT_TOKEN"] = token
+    chat_id = form.get("telegram_chat_id", "").strip()
+    if chat_id and not re.fullmatch(r"-?\d+", chat_id):
+        errors["telegram_chat_id"] = "A chat ID is a number."
+    values["TELEGRAM_CHAT_ID"] = chat_id
+    if errors:
+        raise SettingsError(errors)
+    return values
+
+
+def _telegram(token: str, method: str, **params) -> dict:
+    # Errors are reported without the exception text: the request URL in it
+    # contains the bot token, which must not end up on the page.
+    try:
+        return requests.get(TELEGRAM_API.format(token=token, method=method), params=params, timeout=15).json()
+    except (requests.exceptions.RequestException, ValueError):
+        return {"ok": False, "unreachable": True}
+
+
+def _token_problem(reply: dict) -> str:
+    if reply.get("unreachable"):
+        return "Couldn't reach Telegram -- check the internet connection."
+    return f"Telegram didn't accept the token ({reply.get('description')})."
+
+
+def check_telegram(token: str, chat_id: str) -> dict:
+    """getMe + getChat: confirms the token and that the bot can reach the
+    chat, without sending anything."""
+    if not token:
+        return {"ok": False, "message": "No bot token is set."}
+    me = _telegram(token, "getMe")
+    if not me.get("ok"):
+        return {"ok": False, "message": _token_problem(me)}
+    bot = f"@{me['result'].get('username')}"
+    if not chat_id:
+        return {"ok": False, "message": f"The token works ({bot}), but there's no chat ID yet -- use Find my chat ID."}
+    chat = _telegram(token, "getChat", chat_id=chat_id)
+    if not chat.get("ok"):
+        return {"ok": False, "message": f"The token works ({bot}), but it can't reach chat {chat_id} -- send the bot a message first."}
+    name = chat["result"].get("first_name") or chat["result"].get("title") or chat_id
+    return {"ok": True, "message": f"Ready: {bot} can message {name}."}
+
+
+def find_telegram_chats(token: str) -> dict:
+    """Lists the chats that recently messaged the bot. getUpdates without an
+    offset only reads -- it doesn't mark anything as handled, so it can't
+    take a reply away from approval_worker.py."""
+    if not token:
+        return {"ok": False, "message": "Enter the bot token first."}
+    updates = _telegram(token, "getUpdates")
+    if not updates.get("ok"):
+        return {"ok": False, "message": _token_problem(updates)}
+    chats = {}
+    for update in updates.get("result", []):
+        message = update.get("message") or update.get("callback_query", {}).get("message") or {}
+        chat = message.get("chat") or {}
+        if chat.get("id") is not None:
+            name = " ".join(filter(None, [chat.get("first_name"), chat.get("last_name")])) or chat.get("title") or ""
+            chats[chat["id"]] = {"id": chat["id"], "name": name or "(no name)"}
+    if not chats:
+        return {"ok": False, "message": "No messages found. Send your bot a message in Telegram (anything), then try again. "
+                                        "If the approval worker is already running, it may have picked the message up first -- send another."}
+    return {"ok": True, "message": "These chats recently messaged your bot; copy yours into Chat ID:", "chats": list(chats.values())}

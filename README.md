@@ -53,7 +53,13 @@ job-radar/
 
 ## Setup
 
-**Quick path:** after step 1 below, run `python setup_wizard.py` -- it walks
+**Quickest path:** after step 1 below, run `python dashboard/app.py` and open
+`http://localhost:5000`. On a fresh install it creates `profile.yaml` and
+`.env` from their templates (with `DRY_RUN=true`, so nothing is paid for or
+sent) and walks you through your details, what you're looking for, your CV,
+an AI provider and Telegram in the browser -- the last two can be skipped.
+
+**Terminal path:** after step 1 below, run `python setup_wizard.py` -- it walks
 you through `.env`, `profile.yaml`, and your CV/projects interactively
 (including validating your API keys live, and optionally having Claude turn
 pasted raw CV text into the right format), instead of the manual copy+edit

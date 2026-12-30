@@ -83,6 +83,7 @@
 </head>
 <body>
   <div class="shell">
+    {% block sidebar %}
     <aside class="sidebar">
       <div class="sidebar-logo">
         <div class="sidebar-logo-mark"></div>
@@ -121,6 +122,7 @@
         Scores above <span class="mono">0.80</span> are the strongest matches. Start there.
       </div>
     </aside>
+    {% endblock %}
     <main class="main">
       {% block content %}{% endblock %}
     </main>
