@@ -89,6 +89,19 @@
     .side-col { position: static; }
     .detail-grid > .side-col { order: -1; }
   }
+  .apply-card { padding: 22px 24px; }
+  .apply-card h2 { margin: 0 0 4px; font-size: 15px; font-weight: 700; }
+  .apply-card .hint { margin: 0 0 14px; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+  .apply-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; counter-reset: step; }
+  .apply-steps li { counter-increment: step; display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: start; }
+  .apply-steps li::before { content: counter(step); width: 22px; height: 22px; border-radius: 99px; background: var(--track); color: var(--text-body); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  .apply-steps li.done::before { content: "\2713"; background: var(--accent-bar); color: #fff; }
+  .apply-step-label { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+  .apply-step-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .apply-step-actions .btn { font-size: 12.5px; padding: 6px 10px; }
+  .apply-note { font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.45; word-break: break-all; }
+  .unsaved-warning { display: none; font-size: 12px; color: var(--danger-text); margin: 0 0 12px; }
+  .unsaved-warning.show { display: block; }
 {% endblock %}
 
 {% block content %}
@@ -219,6 +232,61 @@
     </div>
 
     <div class="side-col">
+      {% if apply %}
+      {% set cv_pdf = url_for('job_cv_download_pdf', job_id=job['id'], font=selected_font) if cv_variant else url_for('cv_download_pdf', lang=apply.language, font=selected_font) %}
+      <div class="card apply-card" id="apply">
+        <h2>Apply</h2>
+        <p class="hint">Nothing is sent from here: these steps hand you the documents and open the employer's page or your own mail program.</p>
+        <p class="unsaved-warning" id="unsaved-warning">The letter has unsaved changes -- Save it first, or the PDF won't include them.</p>
+        <ol class="apply-steps">
+          <li data-step>
+            <div>
+              <div class="apply-step-label">Get the documents</div>
+              <div class="apply-step-actions">
+                <a href="{{ url_for('download_pdf', job_id=job['id'], font=selected_font) }}" class="btn" data-done>Letter .pdf</a>
+                <a href="{{ cv_pdf }}" class="btn" data-done>{{ 'Tailored CV' if cv_variant else 'CV' }} .pdf</a>
+              </div>
+            </div>
+          </li>
+          <li data-step>
+            <div>
+              <div class="apply-step-label">Copy the letter</div>
+              <div class="apply-step-actions">
+                <button type="button" class="btn" id="copy-letter" data-done>Copy letter text</button>
+              </div>
+              <div class="apply-note">For a "cover letter" text field in an application form.</div>
+            </div>
+          </li>
+          <li data-step>
+            <div>
+              <div class="apply-step-label">Send it yourself</div>
+              <div class="apply-step-actions">
+                {% if job['url'] %}<a href="{{ job['url'] }}" target="_blank" rel="noopener" class="btn" data-done>Open application page &#8599;</a>{% endif %}
+                {% for address in apply.emails %}
+                <a href="mailto:{{ address }}" class="btn mail-draft" data-address="{{ address }}" data-subject="{{ apply.subject }}" data-done>Email draft to {{ address }}</a>
+                {% endfor %}
+              </div>
+              {% if apply.emails %}
+              <div class="apply-note">The posting mentions {{ 'this address' if apply.emails|length == 1 else 'these addresses' }}. The draft opens in your mail program with the letter in it -- attach the PDFs before you send.</div>
+              {% elif not job['url'] %}
+              <div class="apply-note">No link or email address in this posting -- look it up on the company's site.</div>
+              {% endif %}
+            </div>
+          </li>
+          <li data-step>
+            <div>
+              <div class="apply-step-label">Done?</div>
+              <form method="post" action="{{ url_for('update_status', job_id=job['id']) }}">
+                <input type="hidden" name="status" value="sent">
+                <input type="hidden" name="return_to" value="job">
+                <button type="submit" class="btn btn-accent">I've sent it -- mark as sent</button>
+              </form>
+            </div>
+          </li>
+        </ol>
+      </div>
+      {% endif %}
+
       <div class="card status-card">
         <h2>Status</h2>
         <div class="timeline">
@@ -260,11 +328,13 @@
           <button type="submit" class="btn btn-danger btn-full" style="margin-top:8px;">Rejected by employer</button>
         </form>
         {% elif job['status'] != 'sent' %}
+        {% if not apply %}
         <form method="post" action="{{ url_for('update_status', job_id=job['id']) }}">
           <input type="hidden" name="status" value="sent">
           <button type="submit" class="btn btn-accent btn-full">Mark as sent</button>
         </form>
-        <form method="post" action="{{ url_for('update_status', job_id=job['id']) }}" style="margin-top:8px;">
+        {% endif %}
+        <form method="post" action="{{ url_for('update_status', job_id=job['id']) }}" style="{{ '' if apply else 'margin-top:8px;' }}">
           <input type="hidden" name="status" value="rejected">
           <input type="text" name="reason" placeholder="reason (optional)" class="reason-input">
           <button type="submit" class="btn btn-danger btn-full" style="margin-top:8px;">Reject</button>
@@ -294,6 +364,34 @@
       }
       ta.addEventListener('input', updateCount);
       updateCount();
+
+      // Apply steps: tick a step off once one of its actions is used, warn
+      // when the PDFs would leave out unsaved edits, and fill mail drafts
+      // with the letter as it is in the textarea right now.
+      var saved = ta.value;
+      var warning = document.getElementById('unsaved-warning');
+      if (warning) {
+        ta.addEventListener('input', function () { warning.classList.toggle('show', ta.value !== saved); });
+      }
+      document.querySelectorAll('[data-done]').forEach(function (el) {
+        el.addEventListener('click', function () { el.closest('[data-step]').classList.add('done'); });
+      });
+      var copy = document.getElementById('copy-letter');
+      if (copy) {
+        copy.addEventListener('click', function () {
+          var done = function () { copy.textContent = 'Copied'; setTimeout(function () { copy.textContent = 'Copy letter text'; }, 1500); };
+          if (navigator.clipboard && window.isSecureContext) {
+            navigator.clipboard.writeText(ta.value).then(done);
+          } else {
+            ta.select(); document.execCommand('copy'); ta.setSelectionRange(0, 0); done();
+          }
+        });
+      }
+      document.querySelectorAll('.mail-draft').forEach(function (link) {
+        link.addEventListener('click', function () {
+          link.href = 'mailto:' + link.dataset.address + '?subject=' + encodeURIComponent(link.dataset.subject) + '&body=' + encodeURIComponent(ta.value);
+        });
+      });
     })();
   </script>
 {% endblock %}

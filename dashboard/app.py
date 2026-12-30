@@ -415,6 +415,40 @@ def _timeline(job: dict, letter: sqlite3.Row | None, interview_prep: sqlite3.Row
     return steps
 
 
+# Addresses in a posting that are about something else than applying:
+# privacy/data-protection contacts, no-reply senders, accessibility requests.
+NOT_FOR_APPLYING = re.compile(r"privacy|gdpr|dpo|data.?protection|no.?reply|donotreply|accessib|accommodat|abuse|security|press|media|webmaster", re.I)
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+MAX_APPLY_EMAILS = 3
+
+
+def _application_emails(description: str | None) -> list[str]:
+    """Email addresses the posting itself mentions, most likely the one to
+    apply to -- shown as a choice, never used without you clicking it."""
+    found = []
+    for address in EMAIL_RE.findall(description or ""):
+        address = address.rstrip(".")
+        if NOT_FOR_APPLYING.search(address) or address.lower() in (a.lower() for a in found):
+            continue
+        found.append(address)
+    return found[:MAX_APPLY_EMAILS]
+
+
+def _apply_context(job, letter) -> dict | None:
+    """What the Apply steps need: only once there's a letter, and only until
+    it's marked sent. Nothing here sends anything -- the steps open your own
+    mail client or the employer's page, and you mark it sent yourself."""
+    if not letter or job["status"] in ("sent", "interview", "rejected"):
+        return None
+    language = letter["language"] or detect_language(letter["final_text"] or letter["draft"] or "")
+    word = "Sollicitatie" if language == "nl" else "Application"
+    return {
+        "emails": _application_emails(job["description"]),
+        "subject": f"{word}: {job['title']}",
+        "language": language,
+    }
+
+
 @app.route("/job/<int:job_id>")
 def job_detail(job_id):
     conn = get_db()
@@ -443,6 +477,7 @@ def job_detail(job_id):
         letter=letter,
         interview_prep=interview_prep,
         cv_variant=cv_variant,
+        apply=_apply_context(job, letter),
         saved=request.args.get("saved"),
         regenerated=request.args.get("regenerated"),
         prep_generated=request.args.get("prep_generated"),
@@ -756,6 +791,8 @@ def update_status(job_id):
     # Inline status changes from the jobs list (index.html) carry the current
     # filters/page along as a raw query string so the redirect lands back on
     # the same filtered view instead of resetting to an unfiltered page 1.
+    if request.form.get("return_to") == "job":
+        return redirect(url_for("job_detail", job_id=job_id))
     return_qs = request.form.get("return_qs", "").strip()
     if return_qs:
         return redirect(f"{url_for('index')}?{return_qs}")
