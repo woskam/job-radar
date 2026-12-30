@@ -148,6 +148,47 @@
       </div>
 {% endmacro %}
 
+{% macro style_fields() %}
+      <div class="field-grid">
+        {% for field, label, hint in [
+          ("language", "Language", "The posting's language reads it from the job text (Dutch, or English for anything else)."),
+          ("tone", "Tone", "Formal writes \"u\" in Dutch, informal \"je\"; natural follows how the posting addresses you."),
+          ("structure", "Structure", "")] %}
+        <div class="field {{ 'has-error' if errors.get(field) }}">
+          <label for="style_{{ field }}">{{ label }}</label>
+          <select id="style_{{ field }}" name="{{ field }}" class="field-select">
+            {% for key, option in style_choices[field].items() %}
+              <option value="{{ key }}" {% if style[field] == key %}selected{% endif %}>{{ option }}</option>
+            {% endfor %}
+          </select>
+          {% if hint %}<p class="hint">{{ hint }}</p>{% endif %}
+          {{ field_error(field) }}
+        </div>
+        {% endfor %}
+        <div class="field {{ 'has-error' if errors.get('length_words') }}">
+          <label for="length_words">Length (words)</label>
+          <input id="length_words" name="length_words" value="{{ style.length_words }}" inputmode="numeric">
+          <p class="hint">For the body of the letter, between {{ style_choices.length[0] }} and {{ style_choices.length[1] }}. Recruiters read about 300 words.</p>
+          {{ field_error('length_words') }}
+        </div>
+        <div class="field">
+          <label for="always_include">Always mention</label>
+          <textarea id="always_include" name="always_include" rows="4" placeholder="e.g. Available from 1 March">{{ style.always_include }}</textarea>
+          <p class="hint">One per line. Worked in where it fits, in every letter.</p>
+        </div>
+        <div class="field">
+          <label for="never_include">Never mention</label>
+          <textarea id="never_include" name="never_include" rows="4" placeholder="e.g. My current employer by name">{{ style.never_include }}</textarea>
+          <p class="hint">One per line: subjects, projects or phrases to leave out.</p>
+        </div>
+        <div class="field wide">
+          <label for="extra_instructions">Anything else</label>
+          <textarea id="extra_instructions" name="extra_instructions" rows="4" placeholder="e.g. End with a line about my availability for a call.">{{ style.extra_instructions }}</textarea>
+          <p class="hint">Your own instructions for the writer, in your own words. They win over the standard rules where the two conflict.</p>
+        </div>
+      </div>
+{% endmacro %}
+
 {% macro letter_fields() %}
       <div class="field-grid">
         <div class="field wide {{ 'has-error' if errors.get('cv_en') }}">

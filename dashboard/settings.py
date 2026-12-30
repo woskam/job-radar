@@ -18,7 +18,7 @@ from pathlib import Path
 
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
-from ruamel.yaml.scalarstring import ScalarString
+from ruamel.yaml.scalarstring import LiteralScalarString, ScalarString
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT))
 import requests
 from dotenv import dotenv_values
 
-from letters import llm
+from letters import letter_style, llm
 from letters.generator import (
     CV_PATH_EN, CV_PATH_NL, EXAMPLE_LETTER_PATH, PROJECTS_PATH,
     build_prompt, load_cv, load_example_letter, load_projects, select_relevant_projects,
@@ -326,6 +326,54 @@ def save_letter_material(values: dict) -> None:
         path.write_text(text + "\n" if text else "")
     _backup(PROJECTS_PATH)
     PROJECTS_PATH.write_text(values["projects"] + "\n")
+
+
+# --- letter style (profile.yaml's `letter:` section) -----------------------
+
+def style_form_values(profile: dict) -> dict:
+    style = letter_style.load_style(profile)
+    return {**style, "always_include": _as_lines(style["always_include"]),
+            "never_include": _as_lines(style["never_include"])}
+
+
+def parse_style_form(form: dict) -> dict:
+    errors = {}
+    values = {
+        "language": form.get("language", ""),
+        "tone": form.get("tone", ""),
+        "structure": form.get("structure", ""),
+        "always_include": _lines(form.get("always_include", "")),
+        "never_include": _lines(form.get("never_include", "")),
+        "extra_instructions": form.get("extra_instructions", "").replace("\r\n", "\n").strip(),
+    }
+    for field, choices in (("language", letter_style.LANGUAGE_CHOICES), ("tone", letter_style.TONE_CHOICES),
+                           ("structure", letter_style.STRUCTURE_CHOICES)):
+        if values[field] not in choices:
+            errors[field] = "Pick one of the options."
+    low, high = letter_style.LENGTH_RANGE
+    length = _number(errors, "length_words", form.get("length_words", ""), low, high)
+    if length is not None:
+        values["length_words"] = int(round(length))
+    if errors:
+        raise SettingsError(errors)
+    return values
+
+
+def save_style(values: dict, path: Path = PROFILE_PATH) -> None:
+    def update(data):
+        if "letter" not in data or not isinstance(data.get("letter"), CommentedMap):
+            data["letter"] = CommentedMap()
+        block = data["letter"]
+        for key in ("language", "tone", "length_words", "structure"):
+            _set_scalar(block, key, values[key])
+        # Several lines of instructions stay readable in the file as a `|` block.
+        extra = values["extra_instructions"]
+        if str(block.get("extra_instructions") or "").strip() != extra or "extra_instructions" not in block:
+            block["extra_instructions"] = LiteralScalarString(extra + "\n") if "\n" in extra else extra
+        for key in ("always_include", "never_include"):
+            _replace_seq(block, key, values[key])
+
+    _write_profile(update, path)
 
 
 # --- preview --------------------------------------------------------------

@@ -18,6 +18,7 @@
   <nav class="settings-nav">
     <a href="#search">Search &amp; scoring</a>
     <a href="#sender">Your details</a>
+    <a href="#style">Letter style</a>
     <a href="#letters">Letter material</a>
     <a href="#ai">AI model</a>
     <a href="#telegram">Telegram</a>
@@ -34,6 +35,8 @@
       {% endif %}
       New keywords are searched for from the next scrape run on.
     </div>
+  {% elif saved == "style" %}
+    <div class="flash flash-ok">Letter style saved. The next letter -- or regenerated one -- is written with it.</div>
   {% elif saved == "sender" %}
     <div class="flash flash-ok">Your details are saved. New letters and downloads use them right away.</div>
   {% elif saved == "ai" %}
@@ -125,6 +128,21 @@
     <p class="subtext">Shown on the letterhead of every downloaded letter and CV, and used to sign letters.</p>
     <form method="post" action="{{ url_for('save_sender_settings') }}#sender">
       {{ parts.sender_fields() }}
+      <div class="action-row">
+        <button type="submit" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card settings-card" id="style">
+    <h2>Letter style</h2>
+    <p class="subtext">
+      How every letter is written. Some rules always apply: only facts from your CV and projects, no comments
+      on the posting itself, a contact person addressed by name if the posting gives one, and 2-3 projects as evidence.
+      To change a single letter, use <em>Not quite right?</em> on its job page.
+    </p>
+    <form method="post" action="{{ url_for('save_style_settings') }}#style">
+      {{ parts.style_fields() }}
       <div class="action-row">
         <button type="submit" class="btn btn-primary">Save</button>
       </div>

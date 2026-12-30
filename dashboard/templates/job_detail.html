@@ -386,7 +386,7 @@
 
     <div class="regenerate-card">
       <h3>Not quite right?</h3>
-      <p class="hint">Pick which projects it should use as evidence, add any other feedback, and get a new draft.</p>
+      <p class="hint">Pick which projects it should use as evidence, switch the language, or add any other feedback, and get a new draft. How every letter is written is set under <a href="{{ url_for('settings') }}#style" style="text-decoration:underline;">Settings</a>.</p>
       {% if regenerated %}<p class="saved-msg">Regenerated.</p>{% endif %}
       {% if letter_error %}<p class="error-msg">{{ letter_error }}</p>{% endif %}
       <form method="post" action="{{ url_for('regenerate_letter', job_id=job['id']) }}">
@@ -403,6 +403,10 @@
         </div>
         <textarea name="feedback" class="feedback-input" placeholder="Anything else to change? (optional)"></textarea>
         <div class="action-row">
+          <select name="language" aria-label="Language">
+            <option value="">Keep it in {{ 'Dutch' if letter['language'] == 'nl' else 'English' }}</option>
+            <option value="{{ 'en' if letter['language'] == 'nl' else 'nl' }}">Write it in {{ 'English' if letter['language'] == 'nl' else 'Dutch' }}</option>
+          </select>
           <button type="submit" class="btn btn-primary">Regenerate with this</button>
         </div>
       </form>

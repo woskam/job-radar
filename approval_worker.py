@@ -6,7 +6,8 @@ from db.runs import finish_run, start_run
 from letters.cv_short_builder import load_short_cv_data
 from letters.cv_tailor import generate_cv_variant, save_cv_variant
 from letters.description_fetcher import fetch_posting
-from letters.generator import detect_language, generate_letter, load_cv, load_projects, save_letter
+from letters.generator import generate_letter, load_cv, load_projects, save_letter
+from letters.letter_style import letter_language
 from letters.llm import ModelReplyError
 from matching.scorer import load_config
 from matching.telegram_approval import process_telegram_approvals
@@ -82,7 +83,7 @@ def run_approvals(dry_run: bool) -> dict:
             print(f"[DRY_RUN] no job text for {job['title']} ({problem}); writing from the title only")
 
         # The letter's (and the CV's) language follows the job posting's language.
-        language = detect_language(job.get("description") or job.get("title") or "")
+        language = letter_language(job.get("description") or job.get("title") or "")
         cv_text = load_cv(language)
 
         # No automatic content-relevance check anymore after approval -- your

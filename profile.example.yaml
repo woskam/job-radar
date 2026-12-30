@@ -56,3 +56,15 @@ sender:
   address: "Your Street 1, 1234 AB Your City"
   email: "you@example.com"
   url: "www.yourwebsite.com"
+
+# How cover letters are written -- also editable on the dashboard's Settings
+# page (Letter style). See letters/letter_style.py for the rules every letter
+# follows regardless of these.
+letter:
+  language: "posting"      # posting (the job text's language) / nl / en
+  tone: "neutral"          # formal ("u" in Dutch) / neutral / informal ("je")
+  length_words: 350        # body of the letter, 150-700
+  structure: "mixed"       # mixed (projects as a short list) / prose
+  always_include: []       # e.g. - "Available from 1 March"
+  never_include: []        # e.g. - "My current employer by name"
+  extra_instructions: ""   # anything else, in your own words

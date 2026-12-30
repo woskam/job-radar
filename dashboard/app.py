@@ -50,6 +50,8 @@ import letters.generator
 import letters.interview_prep
 from letters import llm
 from letters.description_fetcher import fetch_posting, usable
+from letters import letter_style
+from letters.letter_style import LANGUAGE_NAMES, letter_language
 
 DRY_RUN = os.environ.get("DRY_RUN", "true").lower() == "true"
 
@@ -571,7 +573,8 @@ def save_draft(job_id):
 def regenerate_letter(job_id):
     feedback = request.form.get("feedback", "").strip()
     project_ids = request.form.getlist("project_ids")
-    if not feedback and not project_ids:
+    chosen_language = request.form.get("language", "")
+    if not feedback and not project_ids and chosen_language not in LANGUAGE_NAMES:
         return redirect(url_for("job_detail", job_id=job_id))
 
     conn = get_db()
@@ -582,7 +585,15 @@ def regenerate_letter(job_id):
     conn.close()
 
     previous_draft = (letter["final_text"] or letter["draft"] or "") if letter else ""
-    language = (letter["language"] if letter else None) or detect_language(job["description"] or job["title"] or "")
+    if chosen_language in LANGUAGE_NAMES:
+        language = chosen_language
+        if letter and letter["language"] and chosen_language != letter["language"]:
+            feedback = (feedback + "\n" if feedback else "") + (
+                f"Write it in {LANGUAGE_NAMES[chosen_language]} this time (the previous draft was in "
+                f"{LANGUAGE_NAMES.get(letter['language'], 'another language')})."
+            )
+    else:
+        language = (letter["language"] if letter else None) or letter_language(job["description"] or job["title"] or "")
 
     try:
         draft = generate_letter(
@@ -614,7 +625,7 @@ def interview_prep(job_id):
     conn.close()
 
     letter_text = (letter["final_text"] or letter["draft"] or "") if letter else ""
-    language = (letter["language"] if letter else None) or detect_language(job["description"] or job["title"] or "")
+    language = (letter["language"] if letter else None) or letter_language(job["description"] or job["title"] or "")
 
     try:
         content = generate_interview_prep(
@@ -643,7 +654,7 @@ def regenerate_cv(job_id):
     ).fetchone()
     conn.close()
 
-    language = (letter["language"] if letter else None) or detect_language(job["description"] or job["title"] or "")
+    language = (letter["language"] if letter else None) or letter_language(job["description"] or job["title"] or "")
     cv_data = load_short_cv_data(language)
     variant_data, missing_terms, fallback_reason = generate_cv_variant(dict(job), cv_data, language, DRY_RUN)
 
@@ -932,6 +943,13 @@ def _settings_context(**overrides) -> dict:
         "search": settings_store.search_form_values(profile),
         "sender": {field: (profile.get("sender") or {}).get(field, "") for field in settings_store.SENDER_FIELDS},
         "letters": settings_store.letter_form_values(),
+        "style": settings_store.style_form_values(profile),
+        "style_choices": {
+            "language": letter_style.LANGUAGE_CHOICES,
+            "tone": letter_style.TONE_CHOICES,
+            "structure": letter_style.STRUCTURE_CHOICES,
+            "length": letter_style.LENGTH_RANGE,
+        },
         "ai": settings_store.ai_form_values(),
         "ai_providers": llm.PROVIDERS,
         "anthropic_models": llm.ANTHROPIC_MODELS,
@@ -1047,6 +1065,20 @@ def save_sender_settings():
         return _render_settings(sender=form, errors=exc.errors), 400
     _apply_sender(sender)
     return redirect(url_for("settings", saved="sender"))
+
+
+@app.route("/settings/style", methods=["POST"])
+def save_style_settings():
+    if refused := _loopback_only():
+        return refused
+    try:
+        values = settings_store.parse_style_form(request.form)
+    except settings_store.SettingsError as exc:
+        return _render_settings(style=request.form.to_dict(), errors=exc.errors), 400
+    settings_store.save_style(values)
+    # The letter writer reads these from profile.yaml for every letter, so
+    # nothing else needs updating in this process.
+    return redirect(url_for("settings", saved="style") + "#style")
 
 
 @app.route("/settings/letters", methods=["POST"])
