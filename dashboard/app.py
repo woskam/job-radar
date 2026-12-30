@@ -195,7 +195,9 @@ def _normalize_city(location: str) -> str:
 
 
 def get_db() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH)
+    # Waits up to 30s for a running scrape/approvals cycle to finish a write,
+    # instead of SQLite's default 5s and then a 500 on your click.
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     # Same as scheduler.py's get_db: on a fresh install the dashboard is
     # usually started before the first scrape run has created the tables.

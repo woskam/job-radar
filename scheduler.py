@@ -149,8 +149,18 @@ def _safe_fetch(label: str, fn, **kwargs):
         return None
 
 
+# How long a connection waits for another process's write to finish before
+# giving up with "database is locked" (SQLite's default is 5s). The
+# dashboard, this scheduler and approval_worker.py all write to one file.
+DB_BUSY_TIMEOUT_SECONDS = 30
+# store_jobs commits per batch, so a big cycle (30k+ jobs, ~25s of writing
+# on the Pi's SD card) never holds the write lock for more than ~1s at a
+# time -- a click in the dashboard used to fail while it ran.
+STORE_BATCH_SIZE = 500
+
+
 def get_db() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=DB_BUSY_TIMEOUT_SECONDS)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA_PATH.read_text())
     ensure_columns(conn)
@@ -721,17 +731,18 @@ def store_jobs(conn: sqlite3.Connection, jobs: list[dict], cycle_start: str) -> 
     # scraped_at (first-seen time) is left alone on a repeat sighting,
     # last_seen_at always moves to this cycle's time, and closed_at clears
     # in the rare case a job reappears after being marked closed.
-    conn.executemany(
-        """
-        INSERT INTO jobs (source, external_id, title, company, location, url, description, scraped_at, last_seen_at)
-        VALUES (:source, :external_id, :title, :company, :location, :url, :description, :cycle_start, :cycle_start)
-        ON CONFLICT (source, external_id) DO UPDATE SET
-            last_seen_at = excluded.last_seen_at,
-            closed_at = NULL
-        """,
-        [{**job, "cycle_start": cycle_start} for job in jobs],
-    )
-    conn.commit()
+    for start in range(0, len(jobs), STORE_BATCH_SIZE):
+        conn.executemany(
+            """
+            INSERT INTO jobs (source, external_id, title, company, location, url, description, scraped_at, last_seen_at)
+            VALUES (:source, :external_id, :title, :company, :location, :url, :description, :cycle_start, :cycle_start)
+            ON CONFLICT (source, external_id) DO UPDATE SET
+                last_seen_at = excluded.last_seen_at,
+                closed_at = NULL
+            """,
+            [{**job, "cycle_start": cycle_start} for job in jobs[start:start + STORE_BATCH_SIZE]],
+        )
+        conn.commit()
 
 
 def close_missing(conn: sqlite3.Connection, cycle_start: str) -> int:

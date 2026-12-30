@@ -68,4 +68,9 @@ def ensure_columns(conn: sqlite3.Connection) -> None:
     _ensure_table_columns(conn, "letters", NEW_LETTER_COLUMNS)
     for create_statement in NEW_TABLES.values():
         conn.execute(create_statement)
+    # Here rather than in schema.sql: closed_at is one of the added columns.
+    # scheduler.close_missing() updates jobs per company; without this index
+    # every company meant a scan of the whole table -- ~80s per cycle, all
+    # of it holding the write lock (a dashboard click failed meanwhile).
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_company ON jobs (company, closed_at)")
     conn.commit()
