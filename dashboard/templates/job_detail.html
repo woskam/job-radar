@@ -18,11 +18,14 @@
   .letter-card .letter-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
   .letter-card h2 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
   .letter-card .word-count { font-size: 12px; color: var(--muted-2); }
-  .letter-card textarea {
-    width: 100%; min-height: 360px; padding: 18px; border-radius: 12px; border: 1px solid var(--border);
-    background: var(--surface-subtle); font-size: 14px; line-height: 1.65; color: var(--text-body-2); resize: vertical;
+  #letter-textarea {
+    width: 100%; min-height: 360px; padding: 22px 26px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--surface-subtle); font-size: 14.5px; line-height: 1.7; color: var(--text-body-2);
+    resize: none; overflow: hidden;  /* grows with the letter (script below), so it's always visible whole */
   }
-  .letter-card textarea:focus { outline: none; border-color: oklch(0.72 0.09 215); background: #fff; }
+  /* Below the job/status columns, as wide as both together. */
+  .letter-full { max-width: 1080px; margin-top: 22px; }
+  #letter-textarea:focus { outline: none; border-color: oklch(0.72 0.09 215); background: #fff; }
   .letter-card .action-row { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
   .letter-card .action-row select {
     padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-input); background: #fff;
@@ -120,55 +123,6 @@
         {% if job['url'] %}
         <div class="job-links">
           <a href="{{ job['url'] }}" target="_blank" class="btn">View posting &#8599;</a>
-        </div>
-        {% endif %}
-      </div>
-
-      <div class="card letter-card">
-        <div class="letter-head">
-          <h2>Draft letter</h2>
-          <span class="word-count mono"><span id="word-count">0</span> words</span>
-        </div>
-        {% if saved %}<p class="saved-msg">Saved.</p>{% endif %}
-        <form method="post" action="{{ url_for('save_draft', job_id=job['id']) }}">
-          <textarea id="letter-textarea" name="final_text">{{ (letter['final_text'] or letter['draft']) if letter else '' }}</textarea>
-          <div class="action-row">
-            <button type="submit" class="btn btn-primary">Save</button>
-          </div>
-        </form>
-        {% if letter %}
-        <form method="get" class="action-row" style="align-items:center;">
-          <select name="font">
-            {% for key, opt in font_options.items() %}
-            <option value="{{ key }}" {% if key == selected_font %}selected{% endif %}>{{ opt.label }}</option>
-            {% endfor %}
-          </select>
-          <button type="submit" formaction="{{ url_for('download_docx', job_id=job['id']) }}" class="btn">Download .docx</button>
-          <button type="submit" formaction="{{ url_for('download_pdf', job_id=job['id']) }}" class="btn">Download .pdf</button>
-        </form>
-
-        <div class="regenerate-card">
-          <h3>Not quite right?</h3>
-          <p class="hint">Pick which projects it should use as evidence, add any other feedback, and get a new draft.</p>
-          {% if regenerated %}<p class="saved-msg">Regenerated.</p>{% endif %}
-          {% if letter_error %}<p class="error-msg">{{ letter_error }}</p>{% endif %}
-          <form method="post" action="{{ url_for('regenerate_letter', job_id=job['id']) }}">
-            <div class="project-picker">
-              {% for project in all_projects %}
-              <label class="project-option">
-                <input type="checkbox" name="project_ids" value="{{ project.id }}">
-                <span>
-                  <div class="project-name">{{ project.name }}</div>
-                  <div class="project-one-liner">{{ project.one_liner }}</div>
-                </span>
-              </label>
-              {% endfor %}
-            </div>
-            <textarea name="feedback" class="feedback-input" placeholder="Anything else to change? (optional)"></textarea>
-            <div class="action-row">
-              <button type="submit" class="btn btn-primary">Regenerate with this</button>
-            </div>
-          </form>
         </div>
         {% endif %}
       </div>
@@ -354,6 +308,57 @@
     </div>
   </div>
 
+  <div class="letter-full">
+  <div class="card letter-card">
+    <div class="letter-head">
+      <h2>Draft letter</h2>
+      <span class="word-count mono"><span id="word-count">0</span> words</span>
+    </div>
+    {% if saved %}<p class="saved-msg">Saved.</p>{% endif %}
+    <form method="post" action="{{ url_for('save_draft', job_id=job['id']) }}">
+      <textarea id="letter-textarea" name="final_text">{{ (letter['final_text'] or letter['draft']) if letter else '' }}</textarea>
+      <div class="action-row">
+        <button type="submit" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+    {% if letter %}
+    <form method="get" class="action-row" style="align-items:center;">
+      <select name="font">
+        {% for key, opt in font_options.items() %}
+        <option value="{{ key }}" {% if key == selected_font %}selected{% endif %}>{{ opt.label }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" formaction="{{ url_for('download_docx', job_id=job['id']) }}" class="btn">Download .docx</button>
+      <button type="submit" formaction="{{ url_for('download_pdf', job_id=job['id']) }}" class="btn">Download .pdf</button>
+    </form>
+
+    <div class="regenerate-card">
+      <h3>Not quite right?</h3>
+      <p class="hint">Pick which projects it should use as evidence, add any other feedback, and get a new draft.</p>
+      {% if regenerated %}<p class="saved-msg">Regenerated.</p>{% endif %}
+      {% if letter_error %}<p class="error-msg">{{ letter_error }}</p>{% endif %}
+      <form method="post" action="{{ url_for('regenerate_letter', job_id=job['id']) }}">
+        <div class="project-picker">
+          {% for project in all_projects %}
+          <label class="project-option">
+            <input type="checkbox" name="project_ids" value="{{ project.id }}">
+            <span>
+              <div class="project-name">{{ project.name }}</div>
+              <div class="project-one-liner">{{ project.one_liner }}</div>
+            </span>
+          </label>
+          {% endfor %}
+        </div>
+        <textarea name="feedback" class="feedback-input" placeholder="Anything else to change? (optional)"></textarea>
+        <div class="action-row">
+          <button type="submit" class="btn btn-primary">Regenerate with this</button>
+        </div>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+  </div>
+
   <script>
     (function () {
       var ta = document.getElementById('letter-textarea');
@@ -364,6 +369,15 @@
       }
       ta.addEventListener('input', updateCount);
       updateCount();
+
+      // Grow the textarea to fit the whole letter, on load and while typing.
+      function fit() {
+        ta.style.height = 'auto';
+        ta.style.height = (ta.scrollHeight + 2) + 'px';
+      }
+      ta.addEventListener('input', fit);
+      window.addEventListener('resize', fit);
+      fit();
 
       // Apply steps: tick a step off once one of its actions is used, warn
       // when the PDFs would leave out unsaved edits, and fill mail drafts
