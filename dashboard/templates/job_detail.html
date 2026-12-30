@@ -210,6 +210,12 @@
             <option value="{{ key }}" {% if key == selected_font %}selected{% endif %}>{{ opt.label }}</option>
             {% endfor %}
           </select>
+          <select name="format" title="CV format -- the default is set in Settings, Letter style">
+            {% set default_format = saved_cv_format() %}
+            {% for key, label in cv_format_choices.items() %}
+            <option value="{{ key }}" {% if key == default_format %}selected{% endif %}>{{ label }}{% if key == default_format %} (default){% endif %}</option>
+            {% endfor %}
+          </select>
           <button type="submit" formaction="{{ url_for('job_cv_download_docx', job_id=job['id']) }}" class="btn">Download .docx</button>
           <button type="submit" formaction="{{ url_for('job_cv_download_pdf', job_id=job['id']) }}" class="btn">Download .pdf</button>
         </form>
@@ -406,6 +412,12 @@
           <select name="language" aria-label="Language">
             <option value="">Keep it in {{ 'Dutch' if letter['language'] == 'nl' else 'English' }}</option>
             <option value="{{ 'en' if letter['language'] == 'nl' else 'nl' }}">Write it in {{ 'English' if letter['language'] == 'nl' else 'Dutch' }}</option>
+          </select>
+          <select name="layout" aria-label="Layout" title="Settings, Letter style sets the default layout">
+            <option value="">Keep the layout</option>
+            {% for key, label in letter_layouts.items() %}
+            <option value="{{ key }}">Rebuild as: {{ label }}</option>
+            {% endfor %}
           </select>
           <button type="submit" class="btn btn-primary">Regenerate with this</button>
         </div>

@@ -28,6 +28,7 @@ load_dotenv(ROOT / ".env")
 
 from db.migrations import ensure_columns
 from letters.cv_builder import build_cv_docx, build_cv_pdf
+from letters.cv_formats import CV_FORMATS
 from letters.cv_short_builder import CV_SHORT_PATH_NL, build_short_cv_docx, build_short_cv_pdf, load_short_cv_data
 from letters.cv_tailor import generate_cv_variant, save_cv_variant
 from letters.document_style import DEFAULT_FONT, FONT_OPTIONS, SENDER
@@ -539,6 +540,7 @@ def job_detail(job_id):
         font_options=FONT_OPTIONS,
         selected_font=request.args.get("font", DEFAULT_FONT),
         all_projects=load_projects(),
+        letter_layouts=letter_style.LAYOUT_CHOICES,
     )
 
 
@@ -574,7 +576,9 @@ def regenerate_letter(job_id):
     feedback = request.form.get("feedback", "").strip()
     project_ids = request.form.getlist("project_ids")
     chosen_language = request.form.get("language", "")
-    if not feedback and not project_ids and chosen_language not in LANGUAGE_NAMES:
+    layout = request.form.get("layout", "")
+    layout = layout if layout in letter_style.LAYOUT_CHOICES else None
+    if not feedback and not project_ids and chosen_language not in LANGUAGE_NAMES and not layout:
         return redirect(url_for("job_detail", job_id=job_id))
 
     conn = get_db()
@@ -594,6 +598,11 @@ def regenerate_letter(job_id):
             )
     else:
         language = (letter["language"] if letter else None) or letter_language(job["description"] or job["title"] or "")
+    if layout:
+        feedback = (feedback + "\n" if feedback else "") + (
+            f"Rebuild it with the \"{letter_style.LAYOUT_CHOICES[layout]}\" layout described in the style rules -- "
+            "a new structure, not the previous draft with its paragraphs moved around."
+        )
 
     try:
         draft = generate_letter(
@@ -605,6 +614,7 @@ def regenerate_letter(job_id):
             previous_draft=previous_draft,
             feedback=feedback,
             selected_project_ids=project_ids or None,
+            layout=layout,
         )
     except ModelReplyError as exc:
         return redirect(url_for("job_detail", job_id=job_id, letter_error=str(exc)))
@@ -679,7 +689,8 @@ def job_cv_download_docx(job_id):
 
     font = _font_choice()
     doc = build_short_cv_docx(
-        language=cv_variant["language"], font_name=font["docx"], data=json.loads(cv_variant["data"])
+        language=cv_variant["language"], font_name=font["docx"], data=json.loads(cv_variant["data"]),
+        cv_format=_cv_format_choice(),
     )
     buf = io.BytesIO()
     doc.save(buf)
@@ -705,7 +716,8 @@ def job_cv_download_pdf(job_id):
 
     font = _font_choice()
     pdf = build_short_cv_pdf(
-        language=cv_variant["language"], font_family=font["pdf"], data=json.loads(cv_variant["data"])
+        language=cv_variant["language"], font_family=font["pdf"], data=json.loads(cv_variant["data"]),
+        cv_format=_cv_format_choice(),
     )
     buf = io.BytesIO(bytes(pdf.output()))
     buf.seek(0)
@@ -948,7 +960,10 @@ def _settings_context(**overrides) -> dict:
         "style_choices": {
             "language": letter_style.LANGUAGE_CHOICES,
             "tone": letter_style.TONE_CHOICES,
-            "structure": letter_style.STRUCTURE_CHOICES,
+            "layout": letter_style.LAYOUT_CHOICES,
+            "layout_skeletons": letter_style.LAYOUT_SKELETONS,
+            "cv_format": letter_style.CV_FORMAT_CHOICES,
+            "cv_format_notes": letter_style.CV_FORMAT_NOTES,
             "length": letter_style.LENGTH_RANGE,
         },
         "ai": settings_store.ai_form_values(),
@@ -1223,6 +1238,20 @@ def health():
     return render_template("health.html", h=report, sidebar_counts=sidebar_counts)
 
 
+@app.context_processor
+def _cv_format_globals():
+    return {
+        "cv_format_choices": letter_style.CV_FORMAT_CHOICES,
+        "saved_cv_format": lambda: letter_style.load_style()["cv_format"],
+    }
+
+
+def _cv_format_choice() -> str | None:
+    """?format= overrides the CV format saved in Settings for one download."""
+    chosen = request.args.get("format")
+    return chosen if chosen in CV_FORMATS else None
+
+
 @app.route("/cv")
 def cv():
     conn = get_db()
@@ -1248,7 +1277,7 @@ def cv_download_docx():
     variant = request.args.get("variant", "long")
 
     doc = (
-        build_short_cv_docx(language=language, font_name=font["docx"])
+        build_short_cv_docx(language=language, font_name=font["docx"], cv_format=_cv_format_choice())
         if variant == "short"
         else build_cv_docx(language=language, font_name=font["docx"])
     )
@@ -1270,7 +1299,7 @@ def cv_download_pdf():
     variant = request.args.get("variant", "long")
 
     pdf = (
-        build_short_cv_pdf(language=language, font_family=font["pdf"])
+        build_short_cv_pdf(language=language, font_family=font["pdf"], cv_format=_cv_format_choice())
         if variant == "short"
         else build_cv_pdf(language=language, font_family=font["pdf"])
     )
@@ -1278,7 +1307,8 @@ def cv_download_pdf():
     buf.seek(0)
     return send_file(
         buf,
-        as_attachment=True,
+        # ?inline=1 opens it in the browser tab (Settings' format previews).
+        as_attachment=request.args.get("inline") != "1",
         download_name=_cv_filename("pdf", variant),
         mimetype="application/pdf",
     )

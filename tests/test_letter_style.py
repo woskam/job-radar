@@ -30,7 +30,7 @@ for key in ("HUB_URL", "HUB_PUSH_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID
 
 ORIGIN = {"Origin": "http://localhost"}
 FORM = {
-    "language": "posting", "tone": "formal", "length_words": "300", "structure": "prose",
+    "language": "posting", "tone": "formal", "length_words": "300", "layout": "story", "cv_format": "ats",
     "always_include": "Available from 1 March\n", "never_include": "My current employer by name",
     "extra_instructions": "End with a line about a call.\nKeep it modest.",
 }
@@ -68,7 +68,7 @@ def test_parse_and_save():
 def test_prompt_and_language():
     style = {**letter_style.DEFAULTS, **settings_store.parse_style_form(FORM)}
     guide = letter_style.style_guide("nl", "Sam Example", style)
-    for expected in ('"u"', "Paragraphs only", "about 300 words", "Available from 1 March",
+    for expected in ('"u"', "one concrete moment from a project", "about 300 words", "Available from 1 March",
                      "My current employer by name", "End with a line about a call.", "Never comment on the job posting"):
         assert expected in guide, expected
     assert "Write the whole letter in Dutch" in guide
@@ -101,9 +101,43 @@ def test_settings_page_and_regenerate_language():
     conn.close()
 
 
+def test_layouts():
+    for key in letter_style.LAYOUT_CHOICES:
+        assert letter_style.LAYOUT_RULES[key] and letter_style.LAYOUT_SKELETONS[key], key
+    base = letter_style.DEFAULTS
+    assert "bulleted list" in letter_style.style_guide("en", "Sam Example", base)
+    short = letter_style.style_guide("en", "Sam Example", base, layout="short")
+    assert "120-150 words in total" in short and "about 350 words" not in short
+    requirements = letter_style.style_guide("en", "Sam Example", {**base, "layout": "requirements"})
+    assert "most important requirements" in requirements
+    # Settings saved before layouts existed.
+    assert letter_style.load_style({"letter": {"structure": "prose"}})["layout"] == "claim_evidence"
+    assert letter_style.load_style({"letter": {"layout": "nonsense", "cv_format": "x"}})["cv_format"] == "classic"
+
+
+def test_regenerate_with_another_layout():
+    client = app.test_client()
+    conn = get_db()
+    job_id = conn.execute(
+        "INSERT INTO jobs (source, external_id, title, company, url, description, status) "
+        "VALUES ('Acme', '2', 'Data lead', 'Acme', 'https://example.com', 'x', 'letter_drafted')"
+    ).lastrowid
+    conn.execute("INSERT INTO letters (job_id, draft, generated_at, language) VALUES (?, 'Dear Acme,', CURRENT_TIMESTAMP, 'en')", (job_id,))
+    conn.commit()
+    conn.close()
+    assert "Rebuild as: Story" in client.get(f"/job/{job_id}").get_data(as_text=True)
+    client.post(f"/job/{job_id}/regenerate", data={"layout": "story"}, headers=ORIGIN)
+    conn = sqlite3.connect(os.environ["JOB_RADAR_DB_PATH"])
+    draft = conn.execute("SELECT draft FROM letters WHERE job_id = ? ORDER BY id DESC LIMIT 1", (job_id,)).fetchone()[0]
+    conn.close()
+    assert 'Rebuild it with the "Story" layout' in draft  # the DRY_RUN draft echoes the feedback
+
+
 if __name__ == "__main__":
     test_parse_and_save()
     test_prompt_and_language()
     test_settings_page_and_regenerate_language()
+    test_layouts()
+    test_regenerate_with_another_layout()
     shutil.rmtree(TMP)
     print("Test passed")

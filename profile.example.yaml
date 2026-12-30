@@ -64,7 +64,8 @@ letter:
   language: "posting"      # posting (the job text's language) / nl / en
   tone: "neutral"          # formal ("u" in Dutch) / neutral / informal ("je")
   length_words: 350        # body of the letter, 150-700
-  structure: "mixed"       # mixed (projects as a short list) / prose
+  layout: "claim_evidence" # claim_evidence / problem_solution / requirements / story / short
+  cv_format: "classic"     # one-page CV: classic / compact / modern / ats
   always_include: []       # e.g. - "Available from 1 March"
   never_include: []        # e.g. - "My current employer by name"
   extra_instructions: ""   # anything else, in your own words

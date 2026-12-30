@@ -33,6 +33,15 @@
   .action-row { display: flex; gap: 8px; margin-top: 20px; flex-wrap: wrap; align-items: center; }
   .action-row .note { font-size: 12.5px; color: var(--muted-2); }
 
+  .choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+  .field .choice, .choice { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border-input); background: #fff; cursor: pointer; font-weight: 400 !important; margin: 0 !important; }
+  .choice:hover { border-color: var(--border-hover); }
+  .choice.chosen { border-color: oklch(0.62 0.12 215); box-shadow: 0 0 0 1px oklch(0.62 0.12 215); }
+  .choice input { position: absolute; opacity: 0; pointer-events: none; }
+  .choice-title { font-size: 13.5px; font-weight: 700; color: var(--text); }
+  .choice-skeleton { margin: 0; padding-left: 18px; font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .choice-note { font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .choice-preview { font-size: 12px; text-decoration: underline; color: var(--text-body); margin-top: auto; }
   .projects { display: flex; flex-direction: column; gap: 10px; }
   .project-card { border: 1px solid var(--border); border-radius: 12px; background: var(--surface-subtle); }
   .project-card > summary { list-style: none; cursor: pointer; padding: 14px 16px; display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: start; }
@@ -168,8 +177,7 @@
       <div class="field-grid">
         {% for field, label, hint in [
           ("language", "Language", "The posting's language reads it from the job text (Dutch, or English for anything else)."),
-          ("tone", "Tone", "Formal writes \"u\" in Dutch, informal \"je\"; natural follows how the posting addresses you."),
-          ("structure", "Structure", "")] %}
+          ("tone", "Tone", "Formal writes \"u\" in Dutch, informal \"je\"; natural follows how the posting addresses you.")] %}
         <div class="field {{ 'has-error' if errors.get(field) }}">
           <label for="style_{{ field }}">{{ label }}</label>
           <select id="style_{{ field }}" name="{{ field }}" class="field-select">
@@ -181,6 +189,20 @@
           {{ field_error(field) }}
         </div>
         {% endfor %}
+        <div class="field wide {{ 'has-error' if errors.get('layout') }}">
+          <label>Layout</label>
+          <div class="choice-grid" data-choice-group>
+            {% for key, label in style_choices.layout.items() %}
+            <label class="choice {{ 'chosen' if style.layout == key }}">
+              <input type="radio" name="layout" value="{{ key }}" {% if style.layout == key %}checked{% endif %}>
+              <span class="choice-title">{{ label }}</span>
+              <ol class="choice-skeleton">{% for step in style_choices.layout_skeletons[key] %}<li>{{ step }}</li>{% endfor %}</ol>
+            </label>
+            {% endfor %}
+          </div>
+          <p class="hint">The default for every letter; a single letter can use another one via <em>Not quite right?</em> on its job page.</p>
+          {{ field_error('layout') }}
+        </div>
         <div class="field {{ 'has-error' if errors.get('length_words') }}">
           <label for="length_words">Length (words)</label>
           <input id="length_words" name="length_words" value="{{ style.length_words }}" inputmode="numeric">
@@ -196,6 +218,21 @@
           <label for="never_include">Never mention</label>
           <textarea id="never_include" name="never_include" rows="4" placeholder="e.g. My current employer by name">{{ style.never_include }}</textarea>
           <p class="hint">One per line: subjects, projects or phrases to leave out.</p>
+        </div>
+        <div class="field wide {{ 'has-error' if errors.get('cv_format') }}">
+          <label>CV format</label>
+          <div class="choice-grid cv-formats" data-choice-group>
+            {% for key, label in style_choices.cv_format.items() %}
+            <label class="choice {{ 'chosen' if style.cv_format == key }}">
+              <input type="radio" name="cv_format" value="{{ key }}" {% if style.cv_format == key %}checked{% endif %}>
+              <span class="choice-title">{{ label }}</span>
+              <span class="choice-note">{{ style_choices.cv_format_notes[key] }}</span>
+              <a class="choice-preview" href="{{ url_for('cv_download_pdf', variant='short', format=key, inline=1) }}" target="_blank" rel="noopener">Preview with your CV &#8599;</a>
+            </label>
+            {% endfor %}
+          </div>
+          <p class="hint">For the one-page CV (letters/cv_short.yaml) and the tailored CV made for each job -- the PDF and Word downloads.</p>
+          {{ field_error('cv_format') }}
         </div>
         <div class="field wide">
           <label for="extra_instructions">Anything else</label>
@@ -408,6 +445,13 @@
       el.classList.toggle('active', el.dataset.provider === value);
     });
   }
+
+  // Layout / CV format cards: mark the chosen one.
+  document.querySelectorAll('[data-choice-group]').forEach(function (group) {
+    group.addEventListener('change', function () {
+      group.querySelectorAll('.choice').forEach(function (c) { c.classList.toggle('chosen', c.querySelector('input').checked); });
+    });
+  });
 
   // Project cards: add a blank one, mark one for removal (undoable until
   // Save), and keep a card's title in step with its name field.

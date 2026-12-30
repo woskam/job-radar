@@ -38,6 +38,14 @@
         <option value="{{ key }}" {% if key == selected_font %}selected{% endif %}>{{ opt.label }}</option>
         {% endfor %}
       </select>
+      {% if selected_variant == "short" %}
+      <select name="format" title="CV format -- the default is set in Settings, Letter style">
+        {% set default_format = saved_cv_format() %}
+        {% for key, label in cv_format_choices.items() %}
+        <option value="{{ key }}" {% if key == default_format %}selected{% endif %}>{{ label }}{% if key == default_format %} (default){% endif %}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
       <button type="submit" formaction="{{ url_for('cv_download_docx') }}" class="btn">Download .docx</button>
       <button type="submit" formaction="{{ url_for('cv_download_pdf') }}" class="btn">Download .pdf</button>
     </form>

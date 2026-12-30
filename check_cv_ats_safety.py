@@ -35,7 +35,7 @@ def _normalize(text: str) -> str:
     # plain space (e.g. "Title · Company") -- applied identically to both the
     # probe snippet and the extracted PDF text, so this never causes a
     # mismatch by itself.
-    text = re.sub(r"[*\[\]()]", "", text)
+    text = re.sub(r"[*\[\]()·]", " ", text)
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
@@ -50,10 +50,17 @@ def extract_pdf_text(pdf_bytes: bytes) -> str:
     return _normalize("\n".join(page.extract_text() or "" for page in reader.pages))
 
 
-def check_language(language: str) -> list[str]:
-    data = load_short_cv_data(language)
-    pdf = build_short_cv_pdf(language=language, data=data)
+def check_language(language: str, cv_format: str = "classic") -> list[str]:
+    return check_data(load_short_cv_data(language), language, cv_format)
+
+
+def check_data(data: dict, language: str = "en", cv_format: str = "classic") -> list[str]:
+    from letters.cv_formats import compact_data
+
+    pdf = build_short_cv_pdf(language=language, data=data, cv_format=cv_format)
     extracted = extract_pdf_text(bytes(pdf.output()))
+    if cv_format == "compact":
+        data = compact_data(data)  # what compact leaves out isn't missing
 
     warnings = []
 
@@ -89,14 +96,16 @@ def check_language(language: str) -> list[str]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--lang", choices=["en", "nl"], help="Only check this language (default: both available)")
+    parser.add_argument("--format", default="classic", choices=["classic", "compact", "modern", "ats"],
+                        help="CV format to check (default: classic)")
     args = parser.parse_args()
 
     languages = [args.lang] if args.lang else ["en"] + (["nl"] if CV_SHORT_PATH_NL.exists() else [])
 
     all_warnings = []
     for language in languages:
-        print(f"Checking short CV ({language})...")
-        warnings = check_language(language)
+        print(f"Checking short CV ({language}, {args.format})...")
+        warnings = check_language(language, args.format)
         all_warnings.extend(warnings)
         if warnings:
             for w in warnings:

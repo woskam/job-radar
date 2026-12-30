@@ -89,12 +89,30 @@ def _strip_table_borders(table) -> None:
     tbl_pr.append(borders)
 
 
-def build_short_cv_docx(language: str = "en", font_name: str = "Arial", data: dict | None = None):
+def saved_cv_format() -> str:
+    from letters.letter_style import load_style
+
+    return load_style()["cv_format"]
+
+
+def build_short_cv_docx(language: str = "en", font_name: str = "Arial", data: dict | None = None,
+                        cv_format: str | None = None):
+    """`cv_format` is one of letters.cv_formats.CV_FORMATS; None uses the one
+    saved in Settings."""
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
     from docx.shared import Pt, RGBColor
 
+    from letters import cv_formats
+
     data = data or load_short_cv_data(language)
+    cv_format = cv_format or saved_cv_format()
+    if cv_format == "modern":
+        return cv_formats.build_modern_docx(language, font_name, data)
+    if cv_format == "ats":
+        return cv_formats.build_ats_docx(language, font_name, data)
+    if cv_format == "compact":
+        data = cv_formats.compact_data(data)
     titles = SECTION_TITLES.get(language, SECTION_TITLES["en"])
     muted = RGBColor(*MUTED_RGB)
     accent = RGBColor(*ACCENT_RGB)
@@ -252,11 +270,24 @@ def _ensure_space(pdf, needed_height: float) -> None:
         pdf.add_page()
 
 
-def build_short_cv_pdf(language: str = "en", font_family: str = "Helvetica", data: dict | None = None):
+def build_short_cv_pdf(language: str = "en", font_family: str = "Helvetica", data: dict | None = None,
+                       cv_format: str | None = None):
+    """`cv_format` as for build_short_cv_docx()."""
     from fpdf import FPDF
     from fpdf.enums import XPos, YPos
 
-    data = _sanitize_for_pdf(data or load_short_cv_data(language))
+    from letters import cv_formats
+
+    data = data or load_short_cv_data(language)
+    cv_format = cv_format or saved_cv_format()
+    if cv_format == "modern":
+        return cv_formats.build_modern_pdf(language, font_family, data)
+    if cv_format == "ats":
+        return cv_formats.build_ats_pdf(language, font_family, data)
+    compact = cv_format == "compact"
+    if compact:
+        data = cv_formats.compact_data(data)
+    data = _sanitize_for_pdf(data)
     titles = SECTION_TITLES.get(language, SECTION_TITLES["en"])
 
     pdf = FPDF()
@@ -390,7 +421,7 @@ def build_short_cv_pdf(language: str = "en", font_family: str = "Helvetica", dat
     # 92% safety margin against the estimate being slightly optimistic (font
     # metrics/wrapping approximations), capped so a very short CV doesn't end
     # up with absurdly loose spacing instead of just... having a bit of air.
-    extra_gap = max(0.0, min(slack / gap_points * 0.92, 4.0)) if gap_points else 0.0
+    extra_gap = max(0.0, min(slack / gap_points * 0.92, 4.0)) if gap_points and not compact else 0.0
 
     # EXPERIENCE
     first_entry_height = entry_height(data["experience"][0]) if data["experience"] else 0

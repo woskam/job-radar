@@ -420,13 +420,14 @@ def parse_style_form(form: dict) -> dict:
     values = {
         "language": form.get("language", ""),
         "tone": form.get("tone", ""),
-        "structure": form.get("structure", ""),
+        "layout": form.get("layout", ""),
+        "cv_format": form.get("cv_format", ""),
         "always_include": _lines(form.get("always_include", "")),
         "never_include": _lines(form.get("never_include", "")),
         "extra_instructions": form.get("extra_instructions", "").replace("\r\n", "\n").strip(),
     }
     for field, choices in (("language", letter_style.LANGUAGE_CHOICES), ("tone", letter_style.TONE_CHOICES),
-                           ("structure", letter_style.STRUCTURE_CHOICES)):
+                           ("layout", letter_style.LAYOUT_CHOICES), ("cv_format", letter_style.CV_FORMAT_CHOICES)):
         if values[field] not in choices:
             errors[field] = "Pick one of the options."
     low, high = letter_style.LENGTH_RANGE
@@ -443,8 +444,10 @@ def save_style(values: dict, path: Path = PROFILE_PATH) -> None:
         if "letter" not in data or not isinstance(data.get("letter"), CommentedMap):
             data["letter"] = CommentedMap()
         block = data["letter"]
-        for key in ("language", "tone", "length_words", "structure"):
+        for key in ("language", "tone", "length_words", "layout", "cv_format"):
             _set_scalar(block, key, values[key])
+        if "structure" in block:  # replaced by layout
+            del block["structure"]
         # Several lines of instructions stay readable in the file as a `|` block.
         extra = values["extra_instructions"]
         if str(block.get("extra_instructions") or "").strip() != extra or "extra_instructions" not in block:
