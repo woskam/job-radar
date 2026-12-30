@@ -1,6 +1,7 @@
 import time
 
 import requests
+from scrapers.posting_dates import to_date
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 PAGE_SIZE = 10  # Eightfold's public API always caps `num` at 10, regardless of what you request
@@ -18,6 +19,7 @@ def parse_search_results(data: dict, base_url: str, source: str) -> list[dict]:
             "title": position.get("name"),
             "company": source,
             "location": position.get("location"),
+            "posted_at": to_date(position.get("t_create")),
             "url": position.get("canonicalPositionUrl") or f"{base_url.rstrip('/')}/careers/job/{external_id}",
             "description": None,
         })

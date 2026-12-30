@@ -734,13 +734,15 @@ def store_jobs(conn: sqlite3.Connection, jobs: list[dict], cycle_start: str) -> 
     for start in range(0, len(jobs), STORE_BATCH_SIZE):
         conn.executemany(
             """
-            INSERT INTO jobs (source, external_id, title, company, location, url, description, scraped_at, last_seen_at)
-            VALUES (:source, :external_id, :title, :company, :location, :url, :description, :cycle_start, :cycle_start)
+            INSERT INTO jobs (source, external_id, title, company, location, url, description, scraped_at, last_seen_at, posted_at)
+            VALUES (:source, :external_id, :title, :company, :location, :url, :description, :cycle_start, :cycle_start, :posted_at)
             ON CONFLICT (source, external_id) DO UPDATE SET
                 last_seen_at = excluded.last_seen_at,
-                closed_at = NULL
+                closed_at = NULL,
+                posted_at = COALESCE(excluded.posted_at, jobs.posted_at)
             """,
-            [{**job, "cycle_start": cycle_start} for job in jobs[start:start + STORE_BATCH_SIZE]],
+            [{**job, "posted_at": job.get("posted_at"), "cycle_start": cycle_start}
+             for job in jobs[start:start + STORE_BATCH_SIZE]],
         )
         conn.commit()
 

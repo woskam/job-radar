@@ -1,4 +1,5 @@
 import requests
+from scrapers.posting_dates import to_date
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
@@ -16,6 +17,7 @@ def parse_search_results(data: dict, source: str) -> list[dict]:
             "company": source,
             "location": location.get("name"),
             "url": posting.get("absolute_url"),
+            "posted_at": to_date(posting.get("first_published") or posting.get("updated_at")),
             "description": None,
         })
 

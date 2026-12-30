@@ -2,6 +2,7 @@ import re
 from urllib.parse import urlparse
 
 import requests
+from scrapers.posting_dates import to_date
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
@@ -38,6 +39,7 @@ def parse_search_results(data: dict, base_url: str, source: str) -> list[dict]:
             "company": source,
             "location": job.get("location"),
             "url": f"{base}/job/{job_id}",
+            "posted_at": to_date(job.get("postedDate") or job.get("dateCreated")),
             "description": None,
         })
 

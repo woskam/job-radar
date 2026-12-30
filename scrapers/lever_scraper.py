@@ -1,4 +1,5 @@
 import requests
+from scrapers.posting_dates import to_date
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
@@ -20,6 +21,7 @@ def parse_search_results(data: list[dict], handle: str, source: str) -> list[dic
             "title": posting.get("text"),
             "company": source,
             "location": location,
+            "posted_at": to_date(posting.get("createdAt")),
             "url": posting.get("hostedUrl") or f"https://jobs.lever.co/{handle}/{external_id}",
             # Lever's descriptionPlain/opening fields are large HTML-derived
             # blobs -- None here, same as Ashby's siblings that skip it.

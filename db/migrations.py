@@ -16,6 +16,9 @@ NEW_JOB_COLUMNS = {
     # never actually left the Hub's `active=1` set.
     "last_seen_at": "TIMESTAMP",
     "closed_at": "TIMESTAMP",
+    # The date the employer published it, 'YYYY-MM-DD', when the source
+    # gives one (scrapers/posting_dates.py); NULL otherwise.
+    "posted_at": "TEXT",
 }
 
 NEW_LETTER_COLUMNS = {

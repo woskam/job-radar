@@ -130,6 +130,7 @@
         <div class="pills-row">
           <span class="pill" style="background:{{ meta.bg }}; color:{{ meta.fg }};">{{ meta.label }}</span>
           <span class="pill mono" style="background:#F2F0EA; color:#6E6A63;">match {{ '%.2f' | format(job['relevance_score'] or 0) }}</span>
+          {% if posted_on %}<span class="pill" style="background:#F2F0EA; color:#6E6A63;">{{ posted_on }}</span>{% endif %}
           {% if closed_on %}<span class="pill" style="background:#F6E3E0; color:#8A3A30;">Closed {{ closed_on }}</span>{% endif %}
         </div>
         <h1>{{ job['title'] }}</h1>

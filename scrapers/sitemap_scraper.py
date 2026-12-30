@@ -5,6 +5,7 @@ import xml.etree.ElementTree as ET
 
 import requests
 from bs4 import BeautifulSoup
+from scrapers.posting_dates import to_date
 
 # Identifies us honestly -- this scraper only reads what a site publishes for
 # crawlers (sitemap.xml + schema.org JobPosting, the data Google for Jobs
@@ -82,6 +83,7 @@ def parse_job_posting(html: str, external_id: str, url: str, source: str) -> dic
         "company": source,
         "location": "; ".join(dict.fromkeys(locations)) or None,
         "url": posting.get("url") or url,
+        "posted_at": to_date(posting.get("datePosted")),
         "description": description[:MAX_DESCRIPTION_CHARS] or None,
     }
 

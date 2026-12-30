@@ -1,4 +1,5 @@
 import requests
+from scrapers.posting_dates import to_date
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
@@ -14,6 +15,7 @@ def parse_search_results(data: dict, source: str) -> list[dict]:
             "company": source,
             "location": posting.get("location"),
             "url": posting.get("jobUrl"),
+            "posted_at": to_date(posting.get("publishedAt")),
             # Ashby already includes the full job description in the listing
             # itself -- description_fetcher.py then skips a separate fetch.
             "description": posting.get("descriptionPlain"),

@@ -371,6 +371,7 @@ def index():
         hidden_closed=hidden_closed,
         show_closed=show_closed,
         closed_on=_closed_on,
+        posted_on=_posted_on,
         jobs=jobs,
         statuses=statuses,
         companies=companies,
@@ -391,7 +392,28 @@ def _closed_on(job) -> str:
     """'11 Dec' for a closed job, '' for an open one."""
     if not job["closed_at"]:
         return ""
-    return datetime.fromisoformat(job["closed_at"]).astimezone().strftime("%-d %b %Y")
+    when = datetime.fromisoformat(job["closed_at"]).astimezone()
+    return when.strftime("%-d %b" if when.year == datetime.now().year else "%-d %b %Y")
+
+
+def _posted_on(job) -> str:
+    """'Posted 12 Dec' when the source gave a date, otherwise 'Found 12 Dec'
+    (when Job Radar first saw it). The year only when it isn't this year."""
+    keys = job.keys()
+    raw = job["posted_at"] if "posted_at" in keys else None
+    label = "Posted"
+    if not raw:
+        raw, label = (job["scraped_at"] if "scraped_at" in keys else None), "Found"
+    if not raw:
+        return ""
+    try:
+        when = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if when.tzinfo:
+        when = when.astimezone()
+    fmt = "%-d %b" if when.year == datetime.now().year else "%-d %b %Y"
+    return f"{label} {when.strftime(fmt)}"
 
 
 def _match_strength(value: float) -> str:
@@ -529,6 +551,7 @@ def job_detail(job_id):
         prep_error=request.args.get("prep_error"),
         cv_error=request.args.get("cv_error"),
         closed_on=_closed_on(job),
+        posted_on=_posted_on(job),
         closed_notice=request.args.get("closed_notice"),
         text_problem=request.args.get("text_problem"),
         approved_notice=request.args.get("approved"),

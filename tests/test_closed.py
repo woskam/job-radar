@@ -28,7 +28,7 @@ for key in ("HUB_URL", "HUB_PUSH_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID
     os.environ.pop(key, None)
 
 ORIGIN = {"Origin": "http://localhost"}
-CLOSED_AT = "2026-12-11T11:00:07+00:00"
+CLOSED_AT = "2025-12-11T11:00:07+00:00"
 
 
 def add_job(conn, ext_id, status, closed_at=None, title="Product Manager"):
@@ -51,12 +51,12 @@ def test_lists_and_job_page():
     assert f"REF-{open_pending}" in page and f"REF-{closed_pending}" not in page
     assert "1 more is hidden" in page
     page = client.get("/?status=pending_approval&closed=1").get_data(as_text=True)
-    assert f"REF-{closed_pending}" in page and "closed 11 Dec 2026" in page
+    assert f"REF-{closed_pending}" in page and "closed 11 Dec 2025" in page
     # The sidebar's Needs review count leaves the closed one out.
     assert '<span>Needs review</span><span class="mono count">1</span>' in page
 
     page = client.get(f"/job/{closed_pending}").get_data(as_text=True)
-    assert "Closed 11 Dec 2026" in page and "No letter can be written" in page
+    assert "Closed 11 Dec 2025" in page and "No letter can be written" in page
     assert "Approve (write letter)" not in page
     assert "Approve (write letter)" in client.get(f"/job/{open_pending}").get_data(as_text=True)
 

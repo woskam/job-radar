@@ -1,4 +1,5 @@
 import requests
+from scrapers.posting_dates import to_date
 
 
 def parse_search_results(data: dict, host: str, site: str, source: str) -> list[dict]:
@@ -28,6 +29,7 @@ def parse_search_results(data: dict, host: str, site: str, source: str) -> list[
             "title": posting.get("title"),
             "company": source,
             "location": location,
+            "posted_at": to_date(posting.get("postedOn")),
             # No /en-US/ segment -- that's purely the Workday site language, not
             # the job's own country (Philips' "jobs-and-careers" tenant is e.g.
             # worldwide, with Eindhoven among them); without that misleading

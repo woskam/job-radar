@@ -1,6 +1,7 @@
 import re
 
 import requests
+from scrapers.posting_dates import to_date
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -35,6 +36,7 @@ def parse_search_results(data: dict, source: str, company_id: str | None = None)
             "title": title,
             "company": source,
             "location": location.get("fullLocation"),
+            "posted_at": to_date(posting.get("releasedDate")),
             "url": f"https://jobs.smartrecruiters.com/{url_slug}/{posting_id}-{_slugify(title)}",
             "description": None,
         })

@@ -1,6 +1,7 @@
 import xml.etree.ElementTree as ET
 
 import requests
+from scrapers.posting_dates import to_date
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
@@ -26,6 +27,7 @@ def parse_search_results(xml_bytes: bytes, handle: str, source: str) -> list[dic
             "company": source,
             "location": location,
             "url": f"https://{handle}.jobs.personio.de/job/{external_id}",
+            "posted_at": to_date(position.findtext("createdAt")),
             # jobDescriptions is present in the schema but empty on every
             # tenant checked so far -- None here, same as Greenhouse, rather
             # than an extra per-posting request just to confirm it's blank.

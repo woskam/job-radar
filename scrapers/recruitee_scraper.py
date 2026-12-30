@@ -1,4 +1,5 @@
 import requests
+from scrapers.posting_dates import to_date
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
@@ -17,6 +18,7 @@ def parse_search_results(data: dict, company_slug: str, source: str) -> list[dic
             "title": offer.get("title"),
             "company": source,
             "location": offer.get("location") or None,
+            "posted_at": to_date(offer.get("published_at") or offer.get("created_at")),
             "url": offer.get("careers_url") or f"https://{company_slug}.recruitee.com/o/{offer.get('slug')}",
             "description": None,
         })

@@ -197,7 +197,7 @@
         <a href="{{ url_for('job_detail', job_id=job['id']) }}" target="_blank" class="job-row-link" style="display:contents; text-decoration:none; color:inherit;">
           <div style="min-width:0;">
             <div class="job-title">{{ job['title'] }}</div>
-            <div class="job-ref mono">REF-{{ job['id'] }}{% if job['closed_at'] %} · <span class="closed-tag">closed {{ closed_on(job) }}</span>{% endif %}</div>
+            <div class="job-ref mono">REF-{{ job['id'] }}{% set posted = posted_on(job) %}{% if posted %} · <span title="{{ 'Date the employer published it' if posted.startswith('Posted') else 'The source gives no date; this is when Job Radar first saw it' }}">{{ posted }}</span>{% endif %}{% if job['closed_at'] %} · <span class="closed-tag">closed {{ closed_on(job) }}</span>{% endif %}</div>
           </div>
           <div class="job-company">{{ job['company'] }}</div>
           <div class="job-location">{{ job['location'] or '—' }}</div>
