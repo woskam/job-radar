@@ -747,6 +747,32 @@ def store_jobs(conn: sqlite3.Connection, jobs: list[dict], cycle_start: str) -> 
         conn.commit()
 
 
+PRUNE_AFTER_DAYS = 30
+
+
+def prune_filtered(conn: sqlite3.Connection, now: datetime | None = None, days: int = PRUNE_AFTER_DAYS) -> int:
+    """Deletes jobs the score filtered out (or an old cycle rejected without a
+    stage) once they've been offline for `days` -- nobody ever looked at them,
+    and a closed posting won't come back to be recognised as a duplicate.
+    Kept no matter what: anything you decided on yourself, anything still
+    online (needed to recognise it next cycle, and for a rescore), and
+    anything with a letter, CV or interview prep attached."""
+    cutoff = ((now or datetime.now(timezone.utc)) - timedelta(days=days)).isoformat()
+    deleted = conn.execute(
+        """
+        DELETE FROM jobs
+        WHERE status = 'rejected' AND (rejected_stage = 'scoring' OR rejected_stage IS NULL)
+          AND closed_at IS NOT NULL AND closed_at < ?
+          AND id NOT IN (SELECT job_id FROM letters WHERE job_id IS NOT NULL)
+          AND id NOT IN (SELECT job_id FROM cv_variants WHERE job_id IS NOT NULL)
+          AND id NOT IN (SELECT job_id FROM interview_preps WHERE job_id IS NOT NULL)
+        """,
+        (cutoff,),
+    ).rowcount
+    conn.commit()
+    return deleted
+
+
 def close_missing(conn: sqlite3.Connection, cycle_start: str) -> int:
     # Only for companies we fully heard back from this cycle (see
     # _fully_scraped) -- closing based on a company whose scrape failed or
@@ -954,6 +980,7 @@ def run(scrape_live: bool, dry_run: bool) -> dict:
     scraped = scrape(scrape_live, config, conn, cycle_start)
     store_jobs(conn, scraped, cycle_start)
     closed_count = close_missing(conn, cycle_start)
+    pruned_count = prune_filtered(conn)
 
     scored_count = score_jobs(conn, config)
 
@@ -986,6 +1013,7 @@ def run(scrape_live: bool, dry_run: bool) -> dict:
         "scored": scored_count,
         "scrape_failures": len(SCRAPE_FAILURES),
         "closed": closed_count,
+        "pruned": pruned_count,
         "approval_requested": len(requested_ids),
     }
     finish_run(conn, run_id, {**summary, "live": scrape_live, "dry_run": dry_run},

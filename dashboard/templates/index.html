@@ -98,6 +98,11 @@
         {{ hidden_closed }} more {{ 'is' if hidden_closed == 1 else 'are' }} hidden: the posting is closed (no longer on the company's site).
         <a href="{{ request.full_path }}{{ '&' if request.query_string else '?' }}closed=1">Show them</a>
       </p>
+      {% elif hidden_filtered %}
+      <p class="subtext closed-note">
+        {{ '{:,}'.format(hidden_filtered) }} filtered out by their match score {{ 'isn\'t' if hidden_filtered == 1 else 'aren\'t' }} listed here.
+        <a href="{{ url_for('index', status='filtered', title=filters.title, company=filters.company, location=filters.location) }}">Show them</a>
+      </p>
       {% elif show_closed %}
       <p class="subtext closed-note"><a href="{{ url_for('index', status=filters.status) }}">Hide closed postings</a></p>
       {% endif %}
@@ -189,7 +194,7 @@
     </form>
     {% for job in jobs %}
     {% set score = job['relevance_score'] or 0 %}
-    {% set meta = status_meta(job['status']) %}
+    {% set meta = status_meta('filtered' if job['status'] == 'rejected' and job['rejected_stage'] in (None, 'scoring') else job['status']) %}
       <div class="job-grid-cols job-row {{ 'bulk-mode' if filters.status == 'pending_approval' }}" style="display:grid;">
         {% if filters.status == 'pending_approval' %}
         <input type="checkbox" class="job-row-check bulk-check" name="job_ids" value="{{ job['id'] }}" form="bulk-reject-form">

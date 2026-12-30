@@ -136,7 +136,12 @@ STATUS_META = {
     # for filtering/browsing the subset of rejections where rejected_stage is
     # 'applied' or 'interview' (the employer said no, not a self-reject).
     "rejected_by_employer": {"label": "Rejected by employer", "bg": "#FAF3F2", "fg": "#8A5A55"},
+    # Also a pseudo-status: rejected by the score before you ever saw it.
+    "filtered": {"label": "Filtered out", "bg": "#F2F0EA", "fg": "#8C877F"},
 }
+# Rejected by the score (or by an old cycle that didn't record a stage) -- the
+# bulk of the table, kept out of Jobs and Rejected so those show what you saw.
+FILTERED_SQL = "(status = 'rejected' AND (rejected_stage = 'scoring' OR rejected_stage IS NULL))"
 DEFAULT_STATUS_META = {"label": "Unknown", "bg": "#F4F1EA", "fg": "#6E6A63"}
 REJECTED_BY_EMPLOYER_STAGES = ("applied", "interview")
 
@@ -226,14 +231,14 @@ REVIEW_STATUSES = ("pending_approval", "needs_text")
 
 def _sidebar_counts(conn: sqlite3.Connection) -> dict:
     return {
-        "total": conn.execute("SELECT COUNT(*) FROM jobs WHERE status != 'new'").fetchone()[0],
+        "total": conn.execute(f"SELECT COUNT(*) FROM jobs WHERE status != 'new' AND NOT {FILTERED_SQL}").fetchone()[0],
         "pending_approval": conn.execute(
             "SELECT COUNT(*) FROM jobs WHERE status IN ('pending_approval', 'needs_text') AND closed_at IS NULL").fetchone()[0],
         "letter_drafted": conn.execute(
             "SELECT COUNT(*) FROM jobs WHERE status = 'letter_drafted' AND closed_at IS NULL").fetchone()[0],
         "sent": conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'sent'").fetchone()[0],
         "interview": conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'interview'").fetchone()[0],
-        "rejected": conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'rejected'").fetchone()[0],
+        "rejected": conn.execute(f"SELECT COUNT(*) FROM jobs WHERE status = 'rejected' AND NOT {FILTERED_SQL}").fetchone()[0],
         "rejected_by_employer": conn.execute(
             f"SELECT COUNT(*) FROM jobs WHERE status = 'rejected' AND rejected_stage IN "
             f"({','.join('?' for _ in REJECTED_BY_EMPLOYER_STAGES)})",
@@ -280,6 +285,10 @@ def index():
     elif status == "pending_approval":
         where.append("status IN (?, ?)")
         params.extend(REVIEW_STATUSES)
+    elif status == "filtered":
+        where.append(FILTERED_SQL)
+    elif status == "rejected":
+        where.append(f"status = 'rejected' AND NOT {FILTERED_SQL}")
     elif status:
         where.append("status = ?")
         params.append(status)
@@ -297,6 +306,12 @@ def index():
             f"SELECT COUNT(*) FROM jobs WHERE {' AND '.join(where)} AND closed_at IS NOT NULL", params
         ).fetchone()[0]
         where.append("closed_at IS NULL")
+    hidden_filtered = 0
+    if not status:
+        hidden_filtered = conn.execute(
+            f"SELECT COUNT(*) FROM jobs WHERE {' AND '.join(where)} AND {FILTERED_SQL}", params
+        ).fetchone()[0]
+        where.append(f"NOT {FILTERED_SQL}")
     where_sql = " AND ".join(where)
 
     total = conn.execute(f"SELECT COUNT(*) FROM jobs WHERE {where_sql}", params).fetchone()[0]
@@ -323,6 +338,8 @@ def index():
         REJECTED_BY_EMPLOYER_STAGES,
     ).fetchone():
         statuses.insert(statuses.index("rejected") + 1, "rejected_by_employer")
+    if "rejected" in statuses:
+        statuses.append("filtered")
     companies = [
         r["company"] for r in conn.execute(
             "SELECT DISTINCT company FROM jobs WHERE status != 'new' AND company IS NOT NULL ORDER BY company"
@@ -344,7 +361,8 @@ def index():
     locations = sorted({_normalize_city(l) for l in raw_locations if l})
     kpis = {
         "strong_matches": conn.execute(
-            "SELECT COUNT(*) FROM jobs WHERE relevance_score >= ?", (STRONG_MATCH_THRESHOLD,)
+            "SELECT COUNT(*) FROM jobs WHERE relevance_score >= ? AND closed_at IS NULL AND status != 'rejected'",
+            (STRONG_MATCH_THRESHOLD,),
         ).fetchone()[0],
         "pending_approval": conn.execute(
             "SELECT COUNT(*) FROM jobs WHERE status IN ('pending_approval', 'needs_text') AND closed_at IS NULL"
@@ -353,7 +371,7 @@ def index():
             "SELECT COUNT(*) FROM jobs WHERE status = 'letter_drafted' AND closed_at IS NULL"
         ).fetchone()[0],
         "new_today": conn.execute(
-            "SELECT COUNT(*) FROM jobs WHERE date(scraped_at) = date('now')"
+            f"SELECT COUNT(*) FROM jobs WHERE date(scraped_at) = date('now') AND NOT {FILTERED_SQL}"
         ).fetchone()[0],
     }
     sidebar_counts = _sidebar_counts(conn)
@@ -369,6 +387,7 @@ def index():
     return render_template(
         "index.html",
         hidden_closed=hidden_closed,
+        hidden_filtered=hidden_filtered,
         show_closed=show_closed,
         closed_on=_closed_on,
         posted_on=_posted_on,

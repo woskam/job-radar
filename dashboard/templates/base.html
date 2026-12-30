@@ -43,6 +43,7 @@
     .sidebar-nav a:hover { color: var(--sidebar-text); }
     .sidebar-nav a.active { background: rgba(255,255,255,0.09); font-weight: 600; color: var(--sidebar-text); }
     .sidebar-nav a span.count { font-size: 12px; opacity: 0.7; }
+    .sidebar-nav a.nav-quiet { font-size: 13px; opacity: 0.75; }
     .sidebar-nav a.active span.count { opacity: 0.6; }
     .sidebar-hint {
       margin-top: auto; padding: 14px; border-radius: 12px; background: rgba(255,255,255,0.06);
@@ -110,6 +111,9 @@
         </a>
         <a href="{{ url_for('index', status='rejected_by_employer') }}" class="{{ 'active' if request.args.get('status') == 'rejected_by_employer' else '' }}">
           <span>Rejected by employer</span><span class="mono count">{{ sidebar_counts.rejected_by_employer }}</span>
+        </a>
+        <a href="{{ url_for('index', status='filtered') }}" class="nav-quiet {{ 'active' if request.args.get('status') == 'filtered' else '' }}" title="Rejected by the match score before you saw them">
+          <span>Filtered out</span>
         </a>
         <a href="{{ url_for('cv') }}" class="{{ 'active' if request.endpoint == 'cv' else '' }}">
           <span>CV</span>
