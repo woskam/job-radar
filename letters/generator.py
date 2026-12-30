@@ -55,11 +55,21 @@ ENGLISH_MARKERS = {
 }
 
 
+# German postings (Enpal, Multiverse Germany, ...) share enough short words
+# with Dutch to be taken for it. Letters and CVs exist in Dutch and English
+# only, so a German posting gets an English letter.
+GERMAN_MARKERS = {
+    "und", "die", "der", "das", "wir", "sie", "ist", "mit", "für", "unser", "unsere", "bei", "auf",
+    "eine", "einen", "nicht", "deine", "dein", "dich", "erfahrung", "kenntnisse", "bewerbung", "aufgaben",
+}
+
+
 def detect_language(text: str) -> str:
     words = re.findall(r"[a-zà-ÿ']+", (text or "").lower())
     nl_hits = sum(1 for w in words if w in DUTCH_MARKERS)
     en_hits = sum(1 for w in words if w in ENGLISH_MARKERS)
-    return "nl" if nl_hits > en_hits else "en"
+    de_hits = sum(1 for w in words if w in GERMAN_MARKERS)
+    return "nl" if nl_hits > en_hits and nl_hits > de_hits else "en"
 
 
 def load_projects(path: Path = PROJECTS_PATH) -> list[dict]:

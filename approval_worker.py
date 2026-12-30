@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 from db.runs import finish_run, start_run
 from letters.cv_short_builder import load_short_cv_data
 from letters.cv_tailor import generate_cv_variant, save_cv_variant
-from letters.description_fetcher import fetch_description
+from letters.description_fetcher import fetch_posting
 from letters.generator import detect_language, generate_letter, load_cv, load_projects, save_letter
 from letters.llm import ModelReplyError
 from matching.scorer import load_config
@@ -36,6 +36,7 @@ def run_approvals(dry_run: bool) -> dict:
 
     drafted_ids = []
     closed_skipped = 0
+    needs_text = 0
     for row in conn.execute("SELECT * FROM jobs WHERE status = 'approved'").fetchall():
         job = dict(row)
 
@@ -59,14 +60,26 @@ def run_approvals(dry_run: bool) -> dict:
                 send_message(message)
             continue
 
-        # Only fetch the job description for jobs that have already been
-        # approved (see letters/description_fetcher.py) -- not for every
-        # scraped job.
-        description = fetch_description(job, config)
+        # The job text is only fetched once a job is approved (not for every
+        # scraped job), and a letter is only written from it: without it the
+        # letter was written blind -- language guessed from the title, and
+        # remarks like "the posting names no tools".
+        description, problem = fetch_posting(job, config)
         if description:
             job["description"] = description
             conn.execute("UPDATE jobs SET description = ? WHERE id = ?", (description, job["id"]))
             conn.commit()
+        elif not dry_run:
+            conn.execute("UPDATE jobs SET status = 'needs_text' WHERE id = ?", (job["id"],))
+            conn.commit()
+            needs_text += 1
+            send_message(
+                f"No letter yet for {job['title']} at {job['company']}: couldn't get the job text -- {problem}. "
+                "Paste it on the job's page in the dashboard and the letter gets written."
+            )
+            continue
+        else:
+            print(f"[DRY_RUN] no job text for {job['title']} ({problem}); writing from the title only")
 
         # The letter's (and the CV's) language follows the job posting's language.
         language = detect_language(job.get("description") or job.get("title") or "")
@@ -119,6 +132,7 @@ def run_approvals(dry_run: bool) -> dict:
         "telegram_updates_processed": processed,
         "drafted": len(drafted_ids),
         "closed_skipped": closed_skipped,
+        "needs_text": needs_text,
     }
     finish_run(conn, run_id, {**summary, "dry_run": dry_run}, failures=failures)
     conn.close()

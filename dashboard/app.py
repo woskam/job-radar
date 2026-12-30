@@ -49,6 +49,7 @@ import letters.cv_tailor
 import letters.generator
 import letters.interview_prep
 from letters import llm
+from letters.description_fetcher import fetch_posting, usable
 
 DRY_RUN = os.environ.get("DRY_RUN", "true").lower() == "true"
 
@@ -120,6 +121,8 @@ def _send_to_setup():
 # the same oklch(0.95 .. )/oklch(0.45 ..) formula.
 STATUS_META = {
     "pending_approval": {"label": "Needs review", "bg": "#F4F1EA", "fg": "#6E6A63"},
+    # Approved, but the job text couldn't be fetched: no letter until it's pasted in.
+    "needs_text": {"label": "Needs job text", "bg": "#FBEEEC", "fg": "#8A3A30"},
     "approved": {"label": "Writing letter", "bg": "#F4F1EA", "fg": "#6E6A63"},
     "letter_drafted": {"label": "Letter ready", "bg": "oklch(0.95 0.035 95)", "fg": "oklch(0.45 0.08 80)"},
     "reviewed": {"label": "Reviewed", "bg": "oklch(0.95 0.03 215)", "fg": "oklch(0.45 0.09 215)"},
@@ -212,14 +215,17 @@ def get_db() -> sqlite3.Connection:
 # hidden from these by default -- there's nothing left to review or apply
 # to. Nothing about the job changes: if it comes back online, store_jobs
 # clears closed_at and it's back in the list.
-OPEN_WORK_STATUSES = ("pending_approval", "approved", "letter_drafted")
+OPEN_WORK_STATUSES = ("pending_approval", "needs_text", "approved", "letter_drafted")
+# "Needs review" lists both: a job waiting for your yes, and one you said yes
+# to that waits for its job text.
+REVIEW_STATUSES = ("pending_approval", "needs_text")
 
 
 def _sidebar_counts(conn: sqlite3.Connection) -> dict:
     return {
         "total": conn.execute("SELECT COUNT(*) FROM jobs WHERE status != 'new'").fetchone()[0],
         "pending_approval": conn.execute(
-            "SELECT COUNT(*) FROM jobs WHERE status = 'pending_approval' AND closed_at IS NULL").fetchone()[0],
+            "SELECT COUNT(*) FROM jobs WHERE status IN ('pending_approval', 'needs_text') AND closed_at IS NULL").fetchone()[0],
         "letter_drafted": conn.execute(
             "SELECT COUNT(*) FROM jobs WHERE status = 'letter_drafted' AND closed_at IS NULL").fetchone()[0],
         "sent": conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'sent'").fetchone()[0],
@@ -268,6 +274,9 @@ def index():
             f"status = 'rejected' AND rejected_stage IN ({','.join('?' for _ in REJECTED_BY_EMPLOYER_STAGES)})"
         )
         params.extend(REJECTED_BY_EMPLOYER_STAGES)
+    elif status == "pending_approval":
+        where.append("status IN (?, ?)")
+        params.extend(REVIEW_STATUSES)
     elif status:
         where.append("status = ?")
         params.append(status)
@@ -335,7 +344,7 @@ def index():
             "SELECT COUNT(*) FROM jobs WHERE relevance_score >= ?", (STRONG_MATCH_THRESHOLD,)
         ).fetchone()[0],
         "pending_approval": conn.execute(
-            "SELECT COUNT(*) FROM jobs WHERE status = 'pending_approval' AND closed_at IS NULL"
+            "SELECT COUNT(*) FROM jobs WHERE status IN ('pending_approval', 'needs_text') AND closed_at IS NULL"
         ).fetchone()[0],
         "letter_drafted": conn.execute(
             "SELECT COUNT(*) FROM jobs WHERE status = 'letter_drafted' AND closed_at IS NULL"
@@ -518,6 +527,9 @@ def job_detail(job_id):
         cv_error=request.args.get("cv_error"),
         closed_on=_closed_on(job),
         closed_notice=request.args.get("closed_notice"),
+        text_problem=request.args.get("text_problem"),
+        approved_notice=request.args.get("approved"),
+        text_saved=request.args.get("text_saved"),
         status_meta=status_meta,
         sidebar_counts=sidebar_counts,
         match_reasons=_match_reasons(dict(job)),
@@ -795,7 +807,45 @@ def download_pdf(job_id):
 # points, anything else (letter_drafted/reviewed) falls back to "review" like
 # before. "applied"/"interview" are the employer saying no post-send, as
 # opposed to "approval"/"review" which are Wychert deciding not to pursue it.
-REJECT_STAGE_BY_STATUS = {"pending_approval": "approval", "sent": "applied", "interview": "interview"}
+def _approve(job: dict):
+    """Approve = fetch the job text now (one request to the employer's site),
+    then leave the letter to approval_worker.py. Without the text there is
+    no letter: the job waits as 'needs_text' for you to paste it."""
+    text, problem = fetch_posting(job, load_config())
+    conn = get_db()
+    if text:
+        conn.execute("UPDATE jobs SET status = 'approved', description = ? WHERE id = ?", (text, job["id"]))
+    else:
+        conn.execute("UPDATE jobs SET status = 'needs_text' WHERE id = ?", (job["id"],))
+    conn.commit()
+    conn.close()
+    if text:
+        if request.form.get("return_qs", "").strip():
+            return redirect(f"{url_for('index')}?{request.form['return_qs'].strip()}")
+        return redirect(url_for("job_detail", job_id=job["id"], approved=1))
+    return redirect(url_for("job_detail", job_id=job["id"], text_problem=problem) + "#posting")
+
+
+@app.route("/job/<int:job_id>/posting_text", methods=["POST"])
+def save_posting_text(job_id):
+    """Job text pasted by you, for a posting it couldn't be fetched for."""
+    text = request.form.get("posting_text", "").replace("\r\n", "\n").strip()
+    if not usable(text):
+        return redirect(url_for("job_detail", job_id=job_id, text_problem="that's too short to be the job text -- paste the whole posting") + "#posting")
+    conn = get_db()
+    job = conn.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    if not job:
+        conn.close()
+        return "no such job", 404
+    # Pasting it for a job still waiting for review approves it as well.
+    new_status = "approved" if job["status"] in ("needs_text", "pending_approval") else job["status"]
+    conn.execute("UPDATE jobs SET description = ?, status = ? WHERE id = ?", (text, new_status, job_id))
+    conn.commit()
+    conn.close()
+    return redirect(url_for("job_detail", job_id=job_id, approved=1 if new_status == "approved" else None, text_saved=1))
+
+
+REJECT_STAGE_BY_STATUS = {"pending_approval": "approval", "needs_text": "approval", "sent": "applied", "interview": "interview"}
 
 
 @app.route("/job/<int:job_id>/status", methods=["POST"])
@@ -807,11 +857,13 @@ def update_status(job_id):
         return "invalid status", 400
     conn = get_db()
     if new_status == "approved":
-        closed = conn.execute("SELECT closed_at FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        if closed and closed["closed_at"]:
+        job = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        conn.close()
+        if job and job["closed_at"]:
             # A letter for a posting that's gone helps nobody, and costs an AI call.
-            conn.close()
             return redirect(url_for("job_detail", job_id=job_id, closed_notice=1))
+        if job:
+            return _approve(dict(job))
     if new_status == "rejected":
         current = conn.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
         stage = REJECT_STAGE_BY_STATUS.get(current["status"] if current else None, "review")

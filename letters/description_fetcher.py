@@ -142,6 +142,46 @@ FETCHERS_BY_ATS = {
 }
 
 
+# Less than this is no job description: a cookie wall, "enable JavaScript",
+# or a page that only lists the title. A letter written from it would be
+# written blind -- see fetch_posting().
+MIN_USABLE_CHARS = 300
+
+
+def usable(text: str | None) -> bool:
+    return bool(text) and len(text.strip()) >= MIN_USABLE_CHARS
+
+
+def fetch_posting(job: dict, config: dict) -> tuple[str | None, str | None]:
+    """
+    The job text a letter can be written from, or (None, why not) in words
+    you can act on. Uses the text already stored for the job when there is
+    enough of it; otherwise one request to the employer's site.
+    """
+    if usable(job.get("description")):
+        return job["description"], None
+
+    company = next((c for c in config["companies"] if c["name"] == job.get("company")), None)
+    fetcher = FETCHERS_BY_ATS.get(company.get("ats") if company else None, fetch_generic_description)
+    try:
+        text = fetcher(job, company or {})
+    except requests.exceptions.HTTPError as exc:
+        code = exc.response.status_code if exc.response is not None else None
+        if code in (404, 410):
+            return None, "the posting is gone from the employer's site (404) -- it has probably closed"
+        if code in (401, 403, 429):
+            return None, f"the employer's site refused the request ({code})"
+        return None, f"the employer's site answered with an error ({code})"
+    except requests.exceptions.RequestException:
+        return None, "the employer's site couldn't be reached"
+    except Exception as exc:  # a changed page/JSON shape, same spirit as scheduler._safe_fetch
+        print(f"[description_fetcher] unexpected error for {job.get('title')!r}: {exc}")
+        return None, "the posting page couldn't be read (its layout may have changed)"
+    if not usable(text):
+        return None, "the posting page had almost no text (it may need JavaScript, or the job is gone)"
+    return text, None
+
+
 def fetch_description(job: dict, config: dict) -> str | None:
     """
     Fetches the full job description for one job -- meant to only be called
