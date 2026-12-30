@@ -217,8 +217,12 @@ def score_jobs(conn: sqlite3.Connection, config: dict) -> int:
 # rejected by the score alone. After a settings change (dashboard
 # /settings) only these are re-scored -- anything you approved, rejected,
 # sent or are interviewing for keeps its status.
+# Every open job that only a score has decided on so far -- including ones
+# waiting in Needs review, which you haven't said yes or no to yet (a new
+# exclusion word used to leave e.g. internships there with their old score).
+# Jobs you approved, rejected, or sent are never touched.
 RESCORABLE_WHERE = (
-    "closed_at IS NULL AND (status IN ('new', 'scored') "
+    "closed_at IS NULL AND (status IN ('new', 'scored', 'pending_approval') "
     "OR (status = 'rejected' AND rejected_stage = 'scoring'))"
 )
 
@@ -232,6 +236,11 @@ def rescore_open_jobs(conn: sqlite3.Connection, config: dict) -> dict:
     moved_up = moved_down = 0
     for job_id, title, location, source, status in rows:
         score = score_job({"title": title, "location": location, "source": source}, config)
+        if status == "pending_approval" and score >= threshold:
+            # Still in: only the number changes. Back to 'scored' would send
+            # a second approval request for the same job.
+            conn.execute("UPDATE jobs SET relevance_score = ? WHERE id = ?", (score, job_id))
+            continue
         passed = _apply_score(conn, job_id, score, threshold, was_rejected=status == "rejected")
         if passed and status == "rejected":
             moved_up += 1

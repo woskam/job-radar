@@ -116,6 +116,16 @@ def test_preview_and_rescore():
     assert status["3"] == ("rejected", "scoring")
     assert status["4"] == ("rejected", "scoring")
 
+    # Needs review is re-scored too: a newly excluded title drops out, one
+    # that stays in only gets its new score (no second approval request).
+    conn.execute("INSERT INTO jobs (source, external_id, title, company, location, status, relevance_score) "
+                 "VALUES ('Acme', '5', 'Marketing Director Intern', 'Acme', 'Amsterdam', 'pending_approval', 1.0)")
+    conn.execute("UPDATE jobs SET relevance_score = 0.123 WHERE external_id = '0'")
+    rescore_open_jobs(conn, lower)
+    rows = {r["external_id"]: r for r in conn.execute("SELECT * FROM jobs")}
+    assert (rows["5"]["status"], rows["5"]["rejected_stage"]) == ("rejected", "scoring")
+    assert rows["0"]["status"] == "pending_approval" and rows["0"]["relevance_score"] == 0.65
+
 
 def test_request_guards():
     make_db(TMP / "test.db").close()
