@@ -40,3 +40,17 @@ CREATE TABLE IF NOT EXISTS app_state (
     key TEXT PRIMARY KEY,
     value TEXT
 );
+
+-- One row per scheduler.py / approval_worker.py run, for the dashboard's
+-- Health page (see db/runs.py). A row whose finished_at stays NULL is a run
+-- that crashed (or is still going). Pruned to the most recent runs per kind.
+CREATE TABLE IF NOT EXISTS runs (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,              -- 'scrape' / 'approvals'
+    started_at TEXT NOT NULL,        -- UTC ISO timestamps
+    finished_at TEXT,
+    summary TEXT,                    -- JSON: the counts the run printed
+    failures TEXT,                   -- JSON: [{"source", "error"}], one per failed call
+    hub TEXT                         -- the hub push's outcome, scrape runs only
+);
+CREATE INDEX IF NOT EXISTS idx_runs_kind ON runs (kind, id);

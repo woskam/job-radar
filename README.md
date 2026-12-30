@@ -81,7 +81,7 @@ each one by hand if you'd rather.
     sudo systemctl daemon-reload
     sudo systemctl enable --now job-radar.timer job-radar-approvals.timer
     ```
-11. Run the dashboard: `python dashboard/app.py`, open `http://localhost:5000`. Its **Settings** page edits your keywords, location, scoring, sender details and letter material (steps 3-7) in the browser, with a preview of what a change does to the jobs open right now.
+11. Run the dashboard: `python dashboard/app.py`, open `http://localhost:5000`. Its **Settings** page edits your keywords, location, scoring, sender details and letter material (steps 3-7) in the browser, with a preview of what a change does to the jobs open right now. Its **Health** page shows whether both timers are running, what the last search run found, which sources keep failing, the hub push, and the companies that are paused or parked.
 
 ## Adding your own keywords
 

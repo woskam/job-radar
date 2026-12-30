@@ -11,6 +11,7 @@ import requests
 from dotenv import load_dotenv
 
 from db.migrations import ensure_columns
+from db.runs import finish_run, start_run
 from matching.scorer import load_config, score_jobs
 from notify.telegram_bot import build_approval_request_text, send_approval_request, send_message
 from scrapers.company_pages import parse_company_page
@@ -759,7 +760,8 @@ HUB_LISTING_FIELDS = [
 ]
 
 
-def push_to_hub(conn: sqlite3.Connection, config: dict) -> None:
+def push_to_hub(conn: sqlite3.Connection, config: dict) -> str | None:
+    """Returns how the push went, for the Health page (None: no hub set up)."""
     # Entirely opt-in -- HUB_URL unset means this feature doesn't exist, so a
     # fresh self-hosted instance never pushes anywhere unless you deliberately
     # configure it (see README.md's hub-integration section). Only the
@@ -769,14 +771,14 @@ def push_to_hub(conn: sqlite3.Connection, config: dict) -> None:
     # _safe_fetch: an unreachable hub must never break the scrape cycle.
     hub_url = os.environ.get("HUB_URL")
     if not hub_url:
-        return
+        return None
     if not _fully_scraped():
         # Nothing confirmed reachable this cycle (e.g. total network outage)
         # -- an empty scraped_ok would be rejected by the Hub anyway (it
         # refuses to change liveness for coverage it wasn't given), so skip
         # the call rather than send a payload that can't do anything.
         print("[hub_push] skipped -- nothing was successfully scraped this cycle")
-        return
+        return "skipped: nothing was scraped successfully this cycle"
 
     # Only currently-open listings, not the entire table ever scraped -- was
     # previously unbounded and grew forever. scraped_ok tells the Hub which
@@ -815,7 +817,7 @@ def push_to_hub(conn: sqlite3.Connection, config: dict) -> None:
         )
     except requests.exceptions.RequestException as exc:
         print(f"[hub_push] skipped, hub unreachable: {exc}")
-        return
+        return f"failed: hub unreachable ({type(exc).__name__})"
 
     # A non-2xx response (e.g. nginx's own 413 when a payload outgrew its
     # client_max_body_size -- exactly what silently happened here for
@@ -830,6 +832,8 @@ def push_to_hub(conn: sqlite3.Connection, config: dict) -> None:
         message = f"hub_push: HTTP {resp.status_code}: {resp.text[:200]}"
         SCRAPE_FAILURES.append(message)
         print(f"[hub_push] {message}")
+        return f"failed: HTTP {resp.status_code}"
+    return f"ok: {len(listings)} open listings, {len(payload['scraped_ok'])} companies covered"
 
 
 def _short_error(detail: str) -> str:
@@ -840,6 +844,16 @@ def _short_error(detail: str) -> str:
         return f"{match.group(1)} {match.group(2)}"
     lines = [line.strip() for line in detail.strip().splitlines() if line.strip()]
     return (lines[-1] if lines else detail)[:100]
+
+
+def _failure_records(failures: list[str]) -> list[dict]:
+    # The same "platform:company" source and short error the Telegram digest
+    # groups by, one record per failed call, for the Health page.
+    records = []
+    for failure in failures:
+        label, _, detail = failure.partition(": ")
+        records.append({"source": ":".join(label.split(":")[:2]), "error": _short_error(detail)})
+    return records
 
 
 def _summarize_failures(failures: list[str], max_lines: int = 15, max_companies: int = 6) -> str:
@@ -914,6 +928,7 @@ def run(scrape_live: bool, dry_run: bool) -> dict:
     """
     conn = get_db()
     config = load_config()
+    run_id = start_run(conn, "scrape")
 
     SCRAPE_FAILURES.clear()
     SCRAPE_SUCCESSES.clear()
@@ -950,17 +965,20 @@ def run(scrape_live: bool, dry_run: bool) -> dict:
         conn.commit()
         requested_ids.append(job["id"])
 
-    push_to_hub(conn, config)
+    hub_status = push_to_hub(conn, config)
     _report_scrape_failures(conn, dry_run)
 
-    conn.close()
-    return {
+    summary = {
         "scraped": len(scraped),
         "scored": scored_count,
         "scrape_failures": len(SCRAPE_FAILURES),
         "closed": closed_count,
         "approval_requested": len(requested_ids),
     }
+    finish_run(conn, run_id, {**summary, "live": scrape_live, "dry_run": dry_run},
+               failures=_failure_records(SCRAPE_FAILURES), hub=hub_status)
+    conn.close()
+    return summary
 
 
 if __name__ == "__main__":

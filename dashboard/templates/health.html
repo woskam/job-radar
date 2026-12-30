@@ -1,0 +1,212 @@
+{% extends "base.html" %}
+{% block title %}Health — Job Radar{% endblock %}
+
+{% block extra_style %}
+  .health-wrap { max-width: 920px; display: flex; flex-direction: column; gap: 20px; }
+  .health-wrap > h1 { margin: 0; font-size: 27px; font-weight: 700; letter-spacing: -0.025em; }
+  .health-intro { margin: -10px 0 0; font-size: 14px; color: var(--text-body); line-height: 1.6; }
+  .health-card { padding: 22px 24px; }
+  .health-card h2 { margin: 0 0 14px; font-size: 15px; font-weight: 700; }
+  .health-card .subtext { margin: -8px 0 14px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+  .cycles { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 760px) { .cycles { grid-template-columns: 1fr; } }
+  .cycle-state { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+  .dot { width: 9px; height: 9px; border-radius: 99px; flex: none; }
+  .dot-ok { background: oklch(0.65 0.13 155); }
+  .dot-running { background: var(--accent-dot); }
+  .dot-late, .dot-never { background: oklch(0.75 0.14 75); }
+  .dot-crashed, .dot-failed { background: oklch(0.6 0.15 25); }
+  .cycle-meta { font-size: 13px; color: var(--muted); line-height: 1.6; }
+  .cycle-message { font-size: 13px; color: var(--danger-text); margin-top: 6px; line-height: 1.5; }
+  .stats { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 10px; font-size: 13px; color: var(--text-body); }
+  .stats b { font-family: 'IBM Plex Mono', monospace; font-weight: 500; color: var(--text); }
+  table.health-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .health-table th { text-align: left; font-size: 11.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; padding: 0 10px 8px 0; }
+  .health-table td { padding: 8px 10px 8px 0; border-top: 1px solid var(--divider); vertical-align: top; color: var(--text-body-2); }
+  .health-table td.num { font-family: 'IBM Plex Mono', monospace; white-space: nowrap; }
+  .health-table .sources { color: var(--muted); }
+  .empty { font-size: 13px; color: var(--muted); }
+  .mode-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .mode-pill { font-size: 12.5px; padding: 5px 11px; border-radius: 99px; background: var(--surface-subtle); border: 1px solid var(--border); color: var(--text-body); }
+  .mode-pill b { font-weight: 600; }
+  .health-wrap details summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+  .parked-note { color: var(--muted); font-size: 12.5px; }
+  .hub-line { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+{% endblock %}
+
+{% block content %}
+{% set c_scrape = h.cycles.scrape %}{% set c_appr = h.cycles.approvals %}
+<div class="health-wrap">
+  <h1>Health</h1>
+  <p class="health-intro">
+    Whether Job Radar is running as it should. Everything here comes from what the last runs recorded --
+    this page doesn't contact any job board itself.
+  </p>
+
+  <div class="card health-card">
+    <h2>Mode</h2>
+    <div class="mode-row">
+      <span class="mode-pill">Scraping: <b>{{ 'live job boards' if h.mode.scrape_live else 'sample data (SCRAPE_LIVE=false)' }}</b></span>
+      <span class="mode-pill">AI and Telegram: <b>{{ 'dry run, nothing paid or sent (DRY_RUN=true)' if h.mode.dry_run else 'live' }}</b></span>
+      <span class="mode-pill">Telegram: <b>{{ 'set up' if h.mode.telegram else 'not set up' }}</b></span>
+      <span class="mode-pill">Hub: <b>{{ 'pushing' if h.mode.hub else 'off' }}</b></span>
+      <span class="mode-pill">Open jobs: <b class="mono">{{ h.open_jobs }}</b></span>
+    </div>
+  </div>
+
+  <div class="cycles">
+    {% for kind, title, cycle in [("scrape", "Search runs", c_scrape), ("approvals", "Approvals & letters", c_appr)] %}
+    <div class="card health-card">
+      <h2>{{ title }}</h2>
+      <div class="cycle-state">
+        <span class="dot dot-{{ cycle.state }}"></span>
+        {% if cycle.state == "never" %}Not run yet
+        {% elif cycle.state == "running" %}Running now
+        {% elif cycle.state == "crashed" %}Last run crashed
+        {% elif cycle.state == "late" %}Late
+        {% else %}Running on schedule{% endif %}
+      </div>
+      <div class="cycle-meta">
+        {% if cycle.started %}
+          Last started {{ cycle.started_ago }} ({{ cycle.started_local }}){% if cycle.duration %}, took {{ cycle.duration }}{% endif %}.
+        {% endif %}
+        {{ "Every 3 hours (job-radar.timer)." if kind == "scrape" else "Every 90 seconds (job-radar-approvals.timer)." }}
+      </div>
+      {% if cycle.message and cycle.state != "running" %}<div class="cycle-message">{{ cycle.message }}</div>{% endif %}
+      {% if cycle.state == "never" %}
+        <div class="cycle-meta" style="margin-top:6px;">Runs are recorded from this version on. Run
+          <span class="mono">{{ './run.sh' if kind == 'scrape' else './run_approvals.sh' }}</span>, or install the timers from the README.</div>
+      {% endif %}
+      {% if cycle.run and cycle.run.finished_at %}
+        {% set s = cycle.run.summary %}
+        <div class="stats">
+          {% if kind == "scrape" %}
+            <span><b>{{ s.scraped }}</b> found</span>
+            <span><b>{{ s.scored }}</b> scored</span>
+            <span><b>{{ s.approval_requested }}</b> to review</span>
+            <span><b>{{ s.closed }}</b> closed</span>
+            <span><b>{{ s.scrape_failures }}</b> failed calls</span>
+          {% else %}
+            <span><b>{{ s.telegram_updates_processed }}</b> Telegram replies</span>
+            <span><b>{{ s.drafted }}</b> letters drafted</span>
+            <span><b>{{ cycle.run.failures|length }}</b> failed</span>
+          {% endif %}
+        </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+
+  {% if c_appr.run and c_appr.run.failures %}
+  <div class="card health-card">
+    <h2>Letters that failed in the last approvals run</h2>
+    <table class="health-table">
+      <tr><th>Where</th><th>What</th></tr>
+      {% for f in c_appr.run.failures %}<tr><td>{{ f.source }}</td><td>{{ f.error }}</td></tr>{% endfor %}
+    </table>
+  </div>
+  {% endif %}
+
+  <div class="card health-card">
+    <h2>Failures in the last search run</h2>
+    {% if not h.last_scrape %}
+      <p class="empty">No finished search run recorded yet.</p>
+    {% elif not h.last_scrape_failures %}
+      <p class="empty">None -- every source answered.</p>
+    {% else %}
+      <p class="subtext">One failing source never stops the rest of a run. Jobs at a source that failed are left open, not closed.</p>
+      <table class="health-table">
+        <tr><th>Error</th><th>Calls</th><th>Sources</th></tr>
+        {% for row in h.last_scrape_failures %}
+        <tr>
+          <td>{{ row.error }}</td>
+          <td class="num">{{ row.calls }}</td>
+          <td class="sources">{{ row.sources[:8]|join(', ') }}{% if row.sources|length > 8 %} +{{ row.sources|length - 8 }} more{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </table>
+    {% endif %}
+  </div>
+
+  <div class="card health-card">
+    <h2>Keeps failing</h2>
+    <p class="subtext">Sources that failed in at least {{ h.repeat_min }} of the recent search runs: usually a board that moved or started blocking, worth a look in companies.yaml.</p>
+    {% if h.repeated %}
+      <table class="health-table">
+        <tr><th>Source</th><th>Failed in</th><th>Latest error</th></tr>
+        {% for row in h.repeated %}
+        <tr><td>{{ row.source }}</td><td class="num">{{ row.runs }} of {{ row.of }}</td><td class="sources">{{ row.error }}</td></tr>
+        {% endfor %}
+      </table>
+    {% else %}
+      <p class="empty">Nothing -- no source failed repeatedly.</p>
+    {% endif %}
+  </div>
+
+  {% if h.mode.hub %}
+  <div class="card health-card">
+    <h2>Hub push</h2>
+    {% set hub = h.last_scrape.hub if h.last_scrape else None %}
+    <div class="hub-line">
+      <span class="dot {{ 'dot-ok' if hub and hub.startswith('ok') else ('dot-failed' if hub and hub.startswith('failed') else 'dot-never') }}"></span>
+      {{ hub or "No push recorded yet." }}
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="card health-card">
+    <h2>Paused on Workday</h2>
+    <p class="subtext">Workday answers too many requests with a 429; such a company is left alone for 24 hours, then picks up where it stopped.</p>
+    {% if h.paused %}
+      <table class="health-table">
+        <tr><th>Company</th><th>Resumes</th></tr>
+        {% for p in h.paused %}<tr><td>{{ p.company }}</td><td class="num">{{ p.until_in }} ({{ p.until }})</td></tr>{% endfor %}
+      </table>
+    {% else %}
+      <p class="empty">None paused right now.</p>
+    {% endif %}
+  </div>
+
+  <div class="card health-card">
+    <h2>Parked companies</h2>
+    <p class="subtext">{{ h.parked|length }} compan{{ 'y is' if h.parked|length == 1 else 'ies are' }} in companies.yaml with <span class="mono">ats: "unknown"</span>: not scraped, because their board blocks automated requests or moved somewhere without a scraper. Check them by hand.</p>
+    {% if h.parked %}
+    <details>
+      <summary>Show them</summary>
+      <table class="health-table" style="margin-top:10px;">
+        <tr><th>Company</th><th>Why</th></tr>
+        {% for c in h.parked %}
+        <tr>
+          <td>{% if c.url %}<a href="{{ c.url }}" target="_blank" rel="noopener">{{ c.name }} &#8599;</a>{% else %}{{ c.name }}{% endif %}</td>
+          <td class="parked-note">{{ c.note }}</td>
+        </tr>
+        {% endfor %}
+      </table>
+    </details>
+    {% endif %}
+  </div>
+
+  {% if h.history %}
+  <div class="card health-card">
+    <h2>Recent search runs</h2>
+    <table class="health-table">
+      <tr><th>Started</th><th>Took</th><th>Found</th><th>To review</th><th>Closed</th><th>Failed calls</th></tr>
+      {% for run in h.history %}
+      <tr>
+        <td>{{ run.started_local }}{% if not run.summary.get('live', True) %} <span class="parked-note">(sample)</span>{% endif %}</td>
+        {% if run.finished_at %}
+        <td class="num">{{ run.duration }}</td>
+        <td class="num">{{ run.summary.scraped }}</td>
+        <td class="num">{{ run.summary.approval_requested }}</td>
+        <td class="num">{{ run.summary.closed }}</td>
+        <td class="num">{{ run.summary.scrape_failures }}</td>
+        {% else %}
+        <td colspan="5" class="parked-note">didn't finish{{ ' (yet)' if loop.first and c_scrape.state == 'running' else '' }}</td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -2,6 +2,7 @@ import os
 
 from dotenv import load_dotenv
 
+from db.runs import finish_run, start_run
 from letters.cv_short_builder import load_short_cv_data
 from letters.cv_tailor import generate_cv_variant, save_cv_variant
 from letters.description_fetcher import fetch_description
@@ -24,6 +25,8 @@ def run_approvals(dry_run: bool) -> dict:
     """
     conn = get_db()
     config = load_config()
+    run_id = start_run(conn, "approvals")
+    failures = []
 
     processed = 0
     if not dry_run:
@@ -57,6 +60,7 @@ def run_approvals(dry_run: bool) -> dict:
             # Leave status at 'approved' so the next cycle retries this job --
             # a cut-off/empty reply must never be saved as a finished draft.
             print(f"[generator] skipped for {job['title']} at {job['company']}: {exc}")
+            failures.append({"source": f"letter:{job['company']}", "error": f"{job['title']}: {str(exc)[:150]}"})
             if not dry_run:
                 send_message(
                     f"Letter generation failed for {job['title']} at {job['company']}: {exc}\n"
@@ -83,17 +87,20 @@ def run_approvals(dry_run: bool) -> dict:
                 )
         except Exception as exc:
             print(f"[cv_tailor] skipped for {job['title']} at {job['company']}: {exc}")
+            failures.append({"source": f"cv:{job['company']}", "error": f"{job['title']}: {str(exc)[:150]}"})
 
         if dry_run:
             print(f"[DRY_RUN] would send the letter over Telegram for {job['title']} at {job['company']}:\n{draft}")
         else:
             send_letter(job, draft)
 
-    conn.close()
-    return {
+    summary = {
         "telegram_updates_processed": processed,
         "drafted": len(drafted_ids),
     }
+    finish_run(conn, run_id, {**summary, "dry_run": dry_run}, failures=failures)
+    conn.close()
+    return summary
 
 
 if __name__ == "__main__":

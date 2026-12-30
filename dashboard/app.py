@@ -43,6 +43,7 @@ from letters.llm import ModelReplyError
 from matching.scorer import load_config, load_profile, rescore_open_jobs, score_breakdown
 
 from dashboard import settings as settings_store
+from dashboard.health import health as health_report
 import letters.cv_tailor
 import letters.generator
 import letters.interview_prep
@@ -1070,6 +1071,15 @@ def setup_skip():
     response = redirect(url_for("index"))
     response.set_cookie(SETUP_SKIP_COOKIE, "1", max_age=60 * 60 * 24 * 30, samesite="Lax")
     return response
+
+
+@app.route("/health")
+def health():
+    conn = get_db()
+    report = health_report(conn, load_config())
+    sidebar_counts = _sidebar_counts(conn)
+    conn.close()
+    return render_template("health.html", h=report, sidebar_counts=sidebar_counts)
 
 
 @app.route("/cv")
