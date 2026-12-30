@@ -7,6 +7,9 @@
   .header-row .subtext { margin: 7px 0 0; font-size: 13.5px; color: var(--muted); }
   .header-actions { display: flex; gap: 8px; }
 
+  .closed-tag { color: oklch(0.55 0.12 25); }
+  .closed-note { margin-top: 4px; }
+  .closed-note a { text-decoration: underline; }
   .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; margin-bottom: 22px; }
   .kpi-card { padding: 16px 18px; }
   .kpi-label { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted-2); font-weight: 600; }
@@ -90,6 +93,14 @@
     <div>
       <h1>Jobs</h1>
       <p class="subtext">{{ total }} found · sorted by match score · page {{ page }} of {{ total_pages }}</p>
+      {% if hidden_closed %}
+      <p class="subtext closed-note">
+        {{ hidden_closed }} more {{ 'is' if hidden_closed == 1 else 'are' }} hidden: the posting is closed (no longer on the company's site).
+        <a href="{{ request.full_path }}{{ '&' if request.query_string else '?' }}closed=1">Show them</a>
+      </p>
+      {% elif show_closed %}
+      <p class="subtext closed-note"><a href="{{ url_for('index', status=filters.status) }}">Hide closed postings</a></p>
+      {% endif %}
     </div>
     <div class="header-actions">
       <a href="{{ url_for('index') }}" class="btn btn-primary">New search</a>
@@ -186,7 +197,7 @@
         <a href="{{ url_for('job_detail', job_id=job['id']) }}" target="_blank" class="job-row-link" style="display:contents; text-decoration:none; color:inherit;">
           <div style="min-width:0;">
             <div class="job-title">{{ job['title'] }}</div>
-            <div class="job-ref mono">REF-{{ job['id'] }}</div>
+            <div class="job-ref mono">REF-{{ job['id'] }}{% if job['closed_at'] %} · <span class="closed-tag">closed {{ closed_on(job) }}</span>{% endif %}</div>
           </div>
           <div class="job-company">{{ job['company'] }}</div>
           <div class="job-location">{{ job['location'] or '—' }}</div>

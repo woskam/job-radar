@@ -1,5 +1,6 @@
 import io
 import json
+from datetime import datetime
 import os
 import re
 import sqlite3
@@ -206,11 +207,21 @@ def get_db() -> sqlite3.Connection:
     return conn
 
 
+# Statuses that are still work for you. A posting the scheduler found closed
+# (closed_at: the company's board was fully scraped and it wasn't there) is
+# hidden from these by default -- there's nothing left to review or apply
+# to. Nothing about the job changes: if it comes back online, store_jobs
+# clears closed_at and it's back in the list.
+OPEN_WORK_STATUSES = ("pending_approval", "approved", "letter_drafted")
+
+
 def _sidebar_counts(conn: sqlite3.Connection) -> dict:
     return {
         "total": conn.execute("SELECT COUNT(*) FROM jobs WHERE status != 'new'").fetchone()[0],
-        "pending_approval": conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'pending_approval'").fetchone()[0],
-        "letter_drafted": conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'letter_drafted'").fetchone()[0],
+        "pending_approval": conn.execute(
+            "SELECT COUNT(*) FROM jobs WHERE status = 'pending_approval' AND closed_at IS NULL").fetchone()[0],
+        "letter_drafted": conn.execute(
+            "SELECT COUNT(*) FROM jobs WHERE status = 'letter_drafted' AND closed_at IS NULL").fetchone()[0],
         "sent": conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'sent'").fetchone()[0],
         "interview": conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'interview'").fetchone()[0],
         "rejected": conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'rejected'").fetchone()[0],
@@ -234,6 +245,7 @@ def index():
     location = request.args.get("location", "").strip()
     status = request.args.get("status", "").strip()
     min_score = request.args.get("min_score", "").strip()
+    show_closed = request.args.get("closed") == "1"
     try:
         page = max(1, int(request.args.get("page", 1)))
     except ValueError:
@@ -266,9 +278,15 @@ def index():
         except ValueError:
             pass
 
+    conn = get_db()
+    hidden_closed = 0
+    if status in OPEN_WORK_STATUSES and not show_closed:
+        hidden_closed = conn.execute(
+            f"SELECT COUNT(*) FROM jobs WHERE {' AND '.join(where)} AND closed_at IS NOT NULL", params
+        ).fetchone()[0]
+        where.append("closed_at IS NULL")
     where_sql = " AND ".join(where)
 
-    conn = get_db()
     total = conn.execute(f"SELECT COUNT(*) FROM jobs WHERE {where_sql}", params).fetchone()[0]
     total_pages = max(1, -(-total // PAGE_SIZE))  # ceil division
     page = min(page, total_pages)
@@ -317,10 +335,10 @@ def index():
             "SELECT COUNT(*) FROM jobs WHERE relevance_score >= ?", (STRONG_MATCH_THRESHOLD,)
         ).fetchone()[0],
         "pending_approval": conn.execute(
-            "SELECT COUNT(*) FROM jobs WHERE status = 'pending_approval'"
+            "SELECT COUNT(*) FROM jobs WHERE status = 'pending_approval' AND closed_at IS NULL"
         ).fetchone()[0],
         "letter_drafted": conn.execute(
-            "SELECT COUNT(*) FROM jobs WHERE status = 'letter_drafted'"
+            "SELECT COUNT(*) FROM jobs WHERE status = 'letter_drafted' AND closed_at IS NULL"
         ).fetchone()[0],
         "new_today": conn.execute(
             "SELECT COUNT(*) FROM jobs WHERE date(scraped_at) = date('now')"
@@ -338,6 +356,9 @@ def index():
     }
     return render_template(
         "index.html",
+        hidden_closed=hidden_closed,
+        show_closed=show_closed,
+        closed_on=_closed_on,
         jobs=jobs,
         statuses=statuses,
         companies=companies,
@@ -352,6 +373,13 @@ def index():
         status_meta=status_meta,
         strong_match_threshold=STRONG_MATCH_THRESHOLD,
     )
+
+
+def _closed_on(job) -> str:
+    """'11 Dec' for a closed job, '' for an open one."""
+    if not job["closed_at"]:
+        return ""
+    return datetime.fromisoformat(job["closed_at"]).astimezone().strftime("%-d %b %Y")
 
 
 def _match_strength(value: float) -> str:
@@ -488,6 +516,8 @@ def job_detail(job_id):
         letter_error=request.args.get("letter_error"),
         prep_error=request.args.get("prep_error"),
         cv_error=request.args.get("cv_error"),
+        closed_on=_closed_on(job),
+        closed_notice=request.args.get("closed_notice"),
         status_meta=status_meta,
         sidebar_counts=sidebar_counts,
         match_reasons=_match_reasons(dict(job)),
@@ -776,6 +806,12 @@ def update_status(job_id):
     if new_status not in ("sent", "rejected", "approved", "interview"):
         return "invalid status", 400
     conn = get_db()
+    if new_status == "approved":
+        closed = conn.execute("SELECT closed_at FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if closed and closed["closed_at"]:
+            # A letter for a posting that's gone helps nobody, and costs an AI call.
+            conn.close()
+            return redirect(url_for("job_detail", job_id=job_id, closed_notice=1))
     if new_status == "rejected":
         current = conn.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
         stage = REJECT_STAGE_BY_STATUS.get(current["status"] if current else None, "review")

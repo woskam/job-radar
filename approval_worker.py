@@ -35,8 +35,29 @@ def run_approvals(dry_run: bool) -> dict:
     projects = load_projects()
 
     drafted_ids = []
+    closed_skipped = 0
     for row in conn.execute("SELECT * FROM jobs WHERE status = 'approved'").fetchall():
         job = dict(row)
+
+        # Approved after the posting disappeared (e.g. an old Telegram request
+        # answered late): no letter, no AI call. Writing one anyway used to
+        # produce a letter without the job text -- in the wrong language, and
+        # saying the posting "names no tools".
+        if job.get("closed_at"):
+            conn.execute(
+                "UPDATE jobs SET status = 'rejected', rejected_at = CURRENT_TIMESTAMP, rejected_stage = 'closed', "
+                "rejected_reason = 'Posting closed before a letter was written' WHERE id = ?",
+                (job["id"],),
+            )
+            conn.commit()
+            closed_skipped += 1
+            message = (f"No letter for {job['title']} at {job['company']}: the posting is no longer "
+                       "on their site, so it's been moved to Rejected.")
+            if dry_run:
+                print(f"[DRY_RUN] would send over Telegram: {message}")
+            else:
+                send_message(message)
+            continue
 
         # Only fetch the job description for jobs that have already been
         # approved (see letters/description_fetcher.py) -- not for every
@@ -97,6 +118,7 @@ def run_approvals(dry_run: bool) -> dict:
     summary = {
         "telegram_updates_processed": processed,
         "drafted": len(drafted_ids),
+        "closed_skipped": closed_skipped,
     }
     finish_run(conn, run_id, {**summary, "dry_run": dry_run}, failures=failures)
     conn.close()

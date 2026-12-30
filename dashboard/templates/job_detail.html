@@ -12,6 +12,7 @@
   .job-card .pills-row { display: flex; gap: 8px; margin-bottom: 14px; }
   .job-card h1 { margin: 0; font-size: 27px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.2; }
   .job-card .job-meta { margin-top: 8px; font-size: 14.5px; color: var(--text-body); }
+  .closed-banner { margin: 12px 0 0; padding: 10px 13px; border-radius: 10px; background: #FBEEEC; color: #7A3A32; font-size: 13.5px; line-height: 1.5; }
   .job-card .job-links { margin-top: 18px; display: flex; gap: 8px; }
 
   .letter-card { padding: 22px 24px 20px; }
@@ -117,8 +118,15 @@
         <div class="pills-row">
           <span class="pill" style="background:{{ meta.bg }}; color:{{ meta.fg }};">{{ meta.label }}</span>
           <span class="pill mono" style="background:#F2F0EA; color:#6E6A63;">match {{ '%.2f' | format(job['relevance_score'] or 0) }}</span>
+          {% if closed_on %}<span class="pill" style="background:#F6E3E0; color:#8A3A30;">Closed {{ closed_on }}</span>{% endif %}
         </div>
         <h1>{{ job['title'] }}</h1>
+        {% if closed_on %}
+        <p class="closed-banner">
+          {% if closed_notice %}<strong>Not approved:</strong> {% endif %}This posting is no longer on {{ job['company'] }}'s site
+          (gone since {{ closed_on }}). {% if job['status'] in ('pending_approval', 'rejected') %}No letter can be written for it.{% elif job['status'] in ('approved', 'letter_drafted') %}Check the link before you send anything -- it may not be possible to apply any more.{% endif %}
+        </p>
+        {% endif %}
         <div class="job-meta">{{ job['company'] }} · {{ job['location'] or '—' }}</div>
         {% if job['url'] %}
         <div class="job-links">
@@ -256,20 +264,24 @@
         </div>
         <div class="timeline-divider"></div>
         {% if job['status'] == 'pending_approval' %}
+        {% if not closed_on %}
         <form method="post" action="{{ url_for('update_status', job_id=job['id']) }}">
           <input type="hidden" name="status" value="approved">
           <button type="submit" class="btn btn-accent btn-full">Approve (write letter)</button>
         </form>
-        <form method="post" action="{{ url_for('update_status', job_id=job['id']) }}" style="margin-top:8px;">
+        {% endif %}
+        <form method="post" action="{{ url_for('update_status', job_id=job['id']) }}" style="{{ '' if closed_on else 'margin-top:8px;' }}">
           <input type="hidden" name="status" value="rejected">
           <input type="text" name="reason" placeholder="reason (optional)" class="reason-input">
           <button type="submit" class="btn btn-danger btn-full" style="margin-top:8px;">Reject</button>
         </form>
         {% elif job['status'] == 'rejected' %}
+        {% if not closed_on %}
         <form method="post" action="{{ url_for('update_status', job_id=job['id']) }}">
           <input type="hidden" name="status" value="approved">
           <button type="submit" class="btn btn-accent btn-full">Approve anyway (write letter)</button>
         </form>
+        {% endif %}
         {% elif job['status'] in ('sent', 'interview') %}
         <form method="post" action="{{ url_for('interview_prep', job_id=job['id']) }}">
           <button type="submit" class="btn btn-accent btn-full">
