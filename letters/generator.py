@@ -162,11 +162,16 @@ def generate_letter(
         project_lines = "\n".join(f"- {p['name']}: {p['outcome']}" for p in selected)
         header = "[DRY_RUN mock revision -- no real API call made]" if previous_draft else "[DRY_RUN mock draft -- no real API call made]"
         feedback_line = f"Feedback: {feedback}\n" if feedback else ""
+        from letters.letter_style import load_style
+
+        note = load_style()["closing_note"].strip()
+        closing = f"\n{note}\n" if note else ""
         return (
             f"{header}\n\n"
             f"Application for {job.get('title')} at {job.get('company')}.\n\n"
             f"Projects used as evidence:\n{project_lines}\n"
             f"{feedback_line}"
+            f"{closing}"
         )
 
     from letters.llm import complete

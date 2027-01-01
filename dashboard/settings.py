@@ -425,6 +425,7 @@ def parse_style_form(form: dict) -> dict:
         "always_include": _lines(form.get("always_include", "")),
         "never_include": _lines(form.get("never_include", "")),
         "extra_instructions": form.get("extra_instructions", "").replace("\r\n", "\n").strip(),
+        "closing_note": form.get("closing_note", "").replace("\r\n", "\n").strip(),
     }
     for field, choices in (("language", letter_style.LANGUAGE_CHOICES), ("tone", letter_style.TONE_CHOICES),
                            ("layout", letter_style.LAYOUT_CHOICES), ("cv_format", letter_style.CV_FORMAT_CHOICES)):
@@ -449,9 +450,10 @@ def save_style(values: dict, path: Path = PROFILE_PATH) -> None:
         if "structure" in block:  # replaced by layout
             del block["structure"]
         # Several lines of instructions stay readable in the file as a `|` block.
-        extra = values["extra_instructions"]
-        if str(block.get("extra_instructions") or "").strip() != extra or "extra_instructions" not in block:
-            block["extra_instructions"] = LiteralScalarString(extra + "\n") if "\n" in extra else extra
+        for key in ("extra_instructions", "closing_note"):
+            text = values.get(key, "")
+            if str(block.get(key) or "").strip() != text or key not in block:
+                block[key] = LiteralScalarString(text + "\n") if "\n" in text else text
         for key in ("always_include", "never_include"):
             _replace_seq(block, key, values[key])
 

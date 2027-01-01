@@ -33,6 +33,7 @@ FORM = {
     "language": "posting", "tone": "formal", "length_words": "300", "layout": "story", "cv_format": "ats",
     "always_include": "Available from 1 March\n", "never_include": "My current employer by name",
     "extra_instructions": "End with a line about a call.\nKeep it modest.",
+    "closing_note": "Written with the help of my own tool. Who I really am: www.example.com",
 }
 DUTCH_POSTING = ("Wij zoeken een programmamanager met ervaring in data en AI. Je werkt met collega's in de hele "
                  "organisatie aan het programma. Wat vragen wij van jou: kennis van data, een opleiding op "
@@ -60,6 +61,7 @@ def test_parse_and_save():
     saved = yaml.safe_load(written)["letter"]
     assert saved["tone"] == "formal" and saved["extra_instructions"].strip() == FORM["extra_instructions"]
     assert "extra_instructions: |" in written  # several lines stay readable
+    assert saved["closing_note"] == FORM["closing_note"]
     # Saving the same again changes nothing.
     settings_store.save_style(values, path)
     assert path.read_text() == written
@@ -69,9 +71,11 @@ def test_prompt_and_language():
     style = {**letter_style.DEFAULTS, **settings_store.parse_style_form(FORM)}
     guide = letter_style.style_guide("nl", "Sam Example", style)
     for expected in ('"u"', "one concrete moment from a project", "about 300 words", "Available from 1 March",
-                     "My current employer by name", "End with a line about a call.", "Never comment on the job posting"):
+                     "My current employer by name", "End with a line about a call.", "Never comment on the job posting",
+                     "after the sign-off", "Who I really am: www.example.com"):
         assert expected in guide, expected
     assert "Write the whole letter in Dutch" in guide
+    assert "closing note" not in letter_style.style_guide("nl", "Sam Example", letter_style.DEFAULTS)
 
     assert letter_style.letter_language(DUTCH_POSTING, style) == "nl"
     assert letter_style.letter_language(DUTCH_POSTING, {**style, "language": "en"}) == "en"
@@ -81,7 +85,7 @@ def test_prompt_and_language():
 def test_settings_page_and_regenerate_language():
     client = app.test_client()
     page = client.get("/settings").get_data(as_text=True)
-    assert 'id="style"' in page and 'name="extra_instructions"' in page
+    assert 'id="style"' in page and 'name="extra_instructions"' in page and 'name="closing_note"' in page
 
     # Regenerate with only a language switch: a new letter in the other language.
     conn = get_db()

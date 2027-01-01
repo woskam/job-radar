@@ -82,6 +82,7 @@ DEFAULTS = {
     "always_include": [],
     "never_include": [],
     "extra_instructions": "",
+    "closing_note": "",
 }
 
 TONE_RULES = {
@@ -197,6 +198,12 @@ def style_guide(language: str, sender_name: str, style: dict | None = None, layo
         lines.append("- Always work these in, naturally:\n" + "\n".join(f"  - {x}" for x in style["always_include"]))
     if style["never_include"]:
         lines.append("- Never mention or use:\n" + "\n".join(f"  - {x}" for x in style["never_include"]))
+    if style["closing_note"].strip():
+        lines.append(
+            "- End the letter, after the sign-off and name, with this closing note as its own short paragraph. "
+            "Keep it word for word if it is already in the letter's language; otherwise translate it faithfully. "
+            "Never change or drop its links, web addresses or names:\n"
+            + "\n".join(f"  {line}" for line in style["closing_note"].strip().splitlines()))
     if style["extra_instructions"].strip():
         lines.append(f"- {sender_name}'s own instructions (these win over the rules above when they conflict):\n"
                      + "\n".join(f"  {line}" for line in style["extra_instructions"].strip().splitlines()))

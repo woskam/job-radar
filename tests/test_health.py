@@ -112,7 +112,8 @@ def test_repeated_failures_and_page():
               "scrape_failures": len(failures), "live": True})
     conn.execute(
         "INSERT INTO app_state (key, value) VALUES ('workday_rotation', ?)",
-        (json.dumps({"Nike": {"next": 3, "pause_until": (NOW + timedelta(hours=5)).isoformat()},
+        # Still paused by the real clock too: the /health page below doesn't get NOW.
+        (json.dumps({"Nike": {"next": 3, "pause_until": (max(NOW, datetime.now(timezone.utc)) + timedelta(hours=5)).isoformat()},
                      "Adyen": {"next": 0, "pause_until": (NOW - timedelta(hours=1)).isoformat()}}),),
     )
     conn.commit()

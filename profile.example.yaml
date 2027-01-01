@@ -69,3 +69,4 @@ letter:
   always_include: []       # e.g. - "Available from 1 March"
   never_include: []        # e.g. - "My current employer by name"
   extra_instructions: ""   # anything else, in your own words
+  closing_note: ""         # a short paragraph at the very end of every letter, after your name

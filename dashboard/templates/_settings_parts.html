@@ -239,6 +239,11 @@
           <textarea id="extra_instructions" name="extra_instructions" rows="4" placeholder="e.g. End with a line about my availability for a call.">{{ style.extra_instructions }}</textarea>
           <p class="hint">Your own instructions for the writer, in your own words. They win over the standard rules where the two conflict.</p>
         </div>
+        <div class="field wide">
+          <label for="closing_note">Closing note</label>
+          <textarea id="closing_note" name="closing_note" rows="3" placeholder="e.g. This letter was written with the help of my own tool. Want to know who I really am? Have a look at www.yourwebsite.com.">{{ style.closing_note }}</textarea>
+          <p class="hint">Goes at the very end of every letter, after your name, as a short paragraph of its own. Kept word for word, or translated when the letter is in another language; links stay as they are. Saved in profile.yaml only, which never goes to git.</p>
+        </div>
       </div>
 {% endmacro %}
 
